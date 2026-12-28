@@ -67,7 +67,11 @@ def test_percent_conversion_spans_the_scale():
 
 
 def test_measured_levels_convert_to_sensible_percents():
-    """Values captured off the bench unit during a live slide, on the 1-based scale."""
+    """Raw levels captured off the bench unit during a live slide.
+
+    Only the raw values come from the device; the percents are this quirk's 1-based
+    conversion of them (ADR 0008), not readings.
+    """
     assert quirk._level_to_pct(19) == 8
     assert quirk._level_to_pct(133) == 53
     assert quirk._level_to_pct(196) == 78

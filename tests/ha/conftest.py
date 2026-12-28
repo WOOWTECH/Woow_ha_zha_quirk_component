@@ -28,9 +28,10 @@ def auto_enable_custom_integrations(hass, enable_custom_integrations):
 def no_quirk_heal(request):
     """Keep quirk_heal's minute-long wait for a ZHA gateway out of unrelated tests.
 
-    Since 1.4.3 the heal runs as a background task like every other hook, so nothing
-    waits on it any more; it is stubbed only so it does not run in tests that are not
-    about it. Tests marked `real_quirk_heal` get the real one.
+    Since 1.4.3 the heal runs as an entry background task, so block-till-done no longer
+    waits on it; it is stubbed only so it does not run in tests that are not about it.
+    (orphan_sweep still schedules a plain task, but its sweep has no await and finishes
+    at once.) Tests marked `real_quirk_heal` get the real one.
     """
     if request.node.get_closest_marker("real_quirk_heal"):
         yield

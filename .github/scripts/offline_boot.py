@@ -17,8 +17,8 @@ Stdlib only; needs docker. Two subcommands:
            --mode off    integration in custom_components, no config entry
            --mode on     integration in custom_components plus its config entry
     check  boot `none` as the offline baseline, then `on`, and fail (exit 1) if the
-           `on` boot logs any ERROR line the baseline did not, logs the blocking WARNING,
-           or never shows the integration loading.
+           `on` boot logs any ERROR or CRITICAL line the baseline did not (numbers and
+           ids masked), logs the blocking WARNING, or never shows the entry being set up.
 
 Offline HA logs a handful of ERRORs of its own (zeroconf/ssdp/cloud need a network
 interface, and default_config fails with them). Those are the baseline, not failures;
@@ -44,7 +44,13 @@ DEFAULT_IMAGE = "ghcr.io/home-assistant/generic-x86-64-homeassistant:2026.7.2"
 BLOCKING = "Something is blocking Home Assistant from wrapping up the start up phase"
 STARTED_MARK = "WOOW-CI started"
 # Logged by the integration's __init__ when its quirks register at import time.
-LOADED_MARK = "WOOW ZHA Quirks:"
+IMPORTED_MARK = "WOOW ZHA Quirks:"
+# Logged from async_setup_entry (light_effects runs unconditionally there, ZHA or not),
+# so it proves the pre-placed entry was set up, not merely that the module was imported.
+SETUP_LOGGER = f"custom_components.{DOMAIN}.light_effects"
+SETUP_MARK = "dreamlight scenes as light effects"
+# Levels that count as failures when the baseline does not have them.
+FAIL_LEVELS = ("ERROR", "CRITICAL")
 
 CONFIGURATION_YAML = f"""\
 default_config:
@@ -81,6 +87,14 @@ automation:
 STORAGE_VERSION = {"version": 1, "minor_version": 5, "key": "core.config_entries"}
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Task ids, object addresses, ports, timings... differ between two boots of the same
+# config; they are masked so the baseline comparison is about the message, not the run.
+_HEXISH = re.compile(
+    r"\b0x[0-9a-fA-F]+\b"                       # addresses
+    r"|\b(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{8,}\b"   # hex ids / hashes
+    r"|\b(?=[0-9A-Za-z]*\d)[0-9A-Za-z]{16,}\b"  # ULIDs and other generated ids
+)
+_DIGITS = re.compile(r"\d+")
 _LINE = re.compile(
     r"^(?P<ts>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) (?P<level>[A-Z]+) "
     r"\((?P<thread>[^)]*)\) \[(?P<logger>[^\]]*)\] (?P<msg>.*)$"
@@ -137,6 +151,11 @@ def parse(log: str) -> list[dict]:
     return out
 
 
+def normalise(message: str) -> str:
+    """Mask the run-specific numbers in a log message (see _HEXISH)."""
+    return _DIGITS.sub("N", _HEXISH.sub("H", message))
+
+
 def _ts(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%d %H:%M:%S.%f").replace(tzinfo=timezone.utc)
 
@@ -185,7 +204,9 @@ def boot(mode: str, component: Path, image: str, settle: int, timeout: int,
     init = next((l for l in lines if l["msg"].startswith("Home Assistant initialized in")), None)
     # Docker's StartedAt carries nanoseconds; datetime takes microseconds.
     container_start = datetime.fromisoformat(started_at[:26].rstrip("Z") + "+00:00")
-    errors = [f"[{l['logger']}] {l['msg']}" for l in lines if l["level"] == "ERROR"]
+    errors = [
+        f"{l['level']} [{l['logger']}] {l['msg']}" for l in lines if l["level"] in FAIL_LEVELS
+    ]
     warnings = [f"[{l['logger']}] {l['msg']}" for l in lines if l["level"] == "WARNING"]
     return {
         "mode": mode,
@@ -196,11 +217,15 @@ def boot(mode: str, component: Path, image: str, settle: int, timeout: int,
         if started else None,
         "started": started is not None,
         "blocking_warning": any(BLOCKING in w for w in warnings),
-        "integration_loaded": any(
-            l["logger"].startswith(f"custom_components.{DOMAIN}") and LOADED_MARK in l["msg"]
+        "integration_imported": any(
+            l["logger"] == f"custom_components.{DOMAIN}" and IMPORTED_MARK in l["msg"]
             for l in lines
         ),
-        "error_count": len(errors),
+        "entry_set_up": any(
+            l["logger"] == SETUP_LOGGER and SETUP_MARK in l["msg"] for l in lines
+        ),
+        "error_count": sum(1 for l in lines if l["level"] == "ERROR"),
+        "critical_count": sum(1 for l in lines if l["level"] == "CRITICAL"),
         "warning_count": len(warnings),
         "errors": errors,
         "warnings": warnings,
@@ -243,7 +268,8 @@ def main() -> int:
 
         base, on = one("none"), one("on")
 
-    new_errors = sorted(set(on["errors"]) - set(base["errors"]))
+    baseline = {normalise(e) for e in base["errors"]}
+    new_errors = sorted({e for e in on["errors"] if normalise(e) not in baseline})
     summary = {k: v for k, v in on.items() if k not in ("errors", "warnings")}
     summary["baseline"] = {k: v for k, v in base.items() if k not in ("errors", "warnings")}
     summary["new_errors"] = new_errors
@@ -252,8 +278,10 @@ def main() -> int:
     failures = []
     if not base["started"] or not on["started"]:
         failures.append("Home Assistant never reached homeassistant_started")
-    if not on["integration_loaded"]:
-        failures.append(f"{DOMAIN} did not load from the pre-placed config entry")
+    if not on["integration_imported"]:
+        failures.append(f"{DOMAIN} was never imported")
+    if not on["entry_set_up"]:
+        failures.append(f"{DOMAIN} was not set up from the pre-placed config entry")
     if on["blocking_warning"]:
         failures.append(f"startup was blocked: '{BLOCKING}'")
     for err in new_errors:

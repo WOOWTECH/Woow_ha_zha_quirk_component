@@ -11,12 +11,17 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR runs are cancelled; every commit on main gets a complete run, because
+  # only commits with a green run are pinned (Q606).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The Home Assistant release the reference boxes run; requirements-test.txt pins the
   # same release for the pytest suite.
-  HA_IMAGE: ghcr.io/home-assistant/generic-x86-64-homeassistant:2026.7.2
+  # generic-x86-64-homeassistant:2026.7.2, pinned by digest.
+  HA_IMAGE: ghcr.io/home-assistant/generic-x86-64-homeassistant@sha256:c671806a9dbc66c8d954d36d1b3b6625cfa9cfdb82a70bac6b98c8ccbc3169b8
+  # The same release's dependency pins, so the test venv resolves like the real image.
+  HA_CONSTRAINTS: https://raw.githubusercontent.com/home-assistant/core/2026.7.2/homeassistant/package_constraints.txt
   # Pinned so a new hassfest cannot turn CI red without a change here.
   HASSFEST_IMAGE: ghcr.io/home-assistant/hassfest@sha256:26397c976eabb4f614cb11359c84afab05eb17c53b633a0ef4a891e00c5fdc94
 
@@ -31,9 +36,18 @@ jobs:
         # after_dependencies because the hooks import homeassistant.components.zha. Either
         # key makes ZHA set up before this integration, which is exactly the load order
         # that leaves devices unquirked (docs/adr/0005-config-entry-setup.md). Every other
-        # hassfest ERROR fails the job.
+        # hassfest ERROR fails the job -- and so does that one going missing, which is
+        # what declaring zha in either key would do.
         run: |
           set -o pipefail
+          python3 - <<'PY'
+          import json, sys
+          m = json.load(open("custom_components/woow_zha_quirks/manifest.json"))
+          bad = [k for k in ("dependencies", "after_dependencies") if "zha" in m.get(k, [])]
+          if bad:
+              print(f"::error::manifest.json declares zha in {bad}; see docs/adr/0005-config-entry-setup.md")
+              sys.exit(1)
+          PY
           docker run --rm -v "$GITHUB_WORKSPACE:/github/workspace" "$HASSFEST_IMAGE" \
             2>&1 | tee hassfest.log || true
           grep -q '^Integrations: 1$' hassfest.log \
@@ -43,6 +57,8 @@ jobs:
             echo "::error::hassfest reported errors other than the accepted zha dependency"
             exit 1
           fi
+          grep -qF "$accepted" hassfest.log \
+            || { echo "::error::the accepted zha [DEPENDENCIES] finding is gone: is zha declared in manifest.json? (ADR 0005)"; exit 1; }
 
   hacs:
     runs-on: ubuntu-24.04
@@ -68,7 +84,7 @@ jobs:
       - name: Syntax
         run: python -m compileall -q custom_components tests .github/scripts
       - name: Install test requirements
-        run: python -m pip install -r requirements-test.txt
+        run: python -m pip install -r requirements-test.txt -c "$HA_CONSTRAINTS"
       - name: Imports
         run: python .github/scripts/import_check.py
       - name: pytest tests/ha

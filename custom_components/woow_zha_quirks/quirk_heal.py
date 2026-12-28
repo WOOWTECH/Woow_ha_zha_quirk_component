@@ -183,6 +183,9 @@ async def _async_heal(hass: HomeAssistant) -> None:
     if gateway is None:
         _LOGGER.debug("%s: ZHA gateway not ready — heal skipped this boot", DOMAIN)
         return
+    # Re-read the one-shot guard: another heal may have run while this one waited.
+    if hass.data.get(DATA_HEAL_DONE):
+        return
 
     unquirked = _find_unquirked(gateway)
     if not unquirked:
@@ -240,8 +243,10 @@ async def async_setup_quirk_heal(hass: HomeAssistant, entry: ConfigEntry) -> Non
         # start phase, and the heal's bounded gateway wait is a minute, so as a foreground
         # task it held up every boot without a ready ZHA gateway and logged "Something is
         # blocking Home Assistant from wrapping up the start up phase" (1.4.2 and earlier).
-        hass.async_create_background_task(
-            _async_heal(hass), name="woow_zha_quirks quirk_heal"
+        # Tied to the entry, so an unload/reload inside the wait cancels this heal
+        # instead of leaving it running next to the one the new setup starts.
+        entry.async_create_background_task(
+            hass, _async_heal(hass), name="woow_zha_quirks quirk_heal"
         )
 
     # One-shot heal after HA has fully started (all config entries set up).

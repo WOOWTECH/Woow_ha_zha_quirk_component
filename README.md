@@ -24,8 +24,8 @@
   <img src="https://img.shields.io/badge/Python-3.12+-yellow?logo=python" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/HACS-Compatible-green?logo=homeassistantcommunitystore" alt="HACS Compatible" />
   <img src="https://img.shields.io/badge/License-MIT-red" alt="MIT License" />
-  <img src="https://img.shields.io/badge/Quirks-33%20files-blue" alt="33 Quirk Files" />
-  <img src="https://img.shields.io/badge/Devices-44%20signatures-brightgreen" alt="44 Device Signatures" />
+  <img src="https://img.shields.io/badge/Quirks-35%20files-blue" alt="35 Quirk Files" />
+  <img src="https://img.shields.io/badge/Devices-46%20signatures-brightgreen" alt="46 Device Signatures" />
 </p>
 
 <p align="center">

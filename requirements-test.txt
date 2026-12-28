@@ -8,3 +8,7 @@
 pytest-homeassistant-custom-component==0.13.346
 zha==2.0.0
 zha-quirks==2.1.1
+# Home Assistant 2026.7.2 ships habluetooth 6.26.5; left unpinned, the resolver picks a
+# newer major whose habluetooth.util no longer has the recover_adapter that the
+# pytest-homeassistant-custom-component fixtures patch, and every tests/ha test errors.
+habluetooth==6.26.5

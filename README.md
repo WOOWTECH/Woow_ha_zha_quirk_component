@@ -40,7 +40,7 @@
 
 > The **Quirk File** column shows the file under `quirks/`, named `{model}_{type}_{manuf-suffix}.py`
 > (Simon-brand devices use a `simon_{model/series}_{type}.py` variant). One file may register several
-> `(manufacturer, model)` signatures. 33 files register 44 signatures in total.
+> `(manufacturer, model)` signatures. 35 files register 46 signatures in total.
 
 | # | Device | Model | Manufacturer ID | Quirk File | HA Platform | Key Features |
 |---|--------|-------|-----------------|------------|-------------|--------------|
@@ -83,6 +83,7 @@
 | 37 | WOOW WO_40116 (MTG275-ZB-RL) | TS0601 mmWave Human-Presence Sensor + relay (ceiling 吸頂式) | `_TZE204_dtzziy1e` | `ts0601_presence_TZE204_dtzziy1e.py` | `binary_sensor` + `sensor` ×4 + `number` ×8 + `select` ×5 | Ceiling-mounted sibling of 33-WO_40117 (`_TZE204_clrdrnya`); the Tuya thing-model is byte-for-byte identical, so it **mirrors the clrdrnya DP map verbatim** (same illuminance ÷10 / entry-filter ÷100 corrections) and adds DP6 self-test + DP113 parameter-result diagnostics; inert firmware/OTA entity suppressed |
 | 38 | WOOW WO_50801_5 | TS130F Dry-Contact Curtain Module (窗簾比例模組) | `_TZ3000_9hadsgq9` | `ts130f_cover_TZ3000_9hadsgq9.py` | `cover` + `select` + `number` | Standard-ZCL WindowCovering curtain switch (the Tuya `clkg` DPs are translated to ZCL 0x0102 by the gateway MCU, so ZHA builds the cover natively); `WoowTS130FCover` swaps `up_open`↔`down_close` (this firmware runs open/close inverted while position set/report stays correct); Motor Direction select (0xF002) + Calibration Time number (0xF003 is stored in **deciseconds** → `multiplier=0.1` shows real seconds 1-900 s, 0.1 s steps, decimals supported, writable at **any** cover position unlike the app); window-covering-type + firmware/OTA entities suppressed |
 | 39 | Simon 241E8016TY | TS0052 2-Gang Dimmer | `_TZ3002_cqpubrcz` | `ts0052_dimmer_TZ3002_cqpubrcz.py` | `light` ×2 + `select` + `number` ×4 | Standard-ZCL 2-gang dimmer (both endpoints are real gangs, no Tuya `0xEF00`); on/off + brightness per gang + indicator LED mode (OnOff 0x8001). **Built to the `app_version` 132 standard** — this SKU ships in two firmware revisions that are identical in every identity field except Basic `app_version`, so `QuirkBuilder` cannot tell them apart and one registration has to serve both ([ADR 0003](docs/adr/0003-firmware-divergence-within-one-quirk-registration.md)). **Min/max brightness** are four writable `%` `number`s (one pair per gang) on standard MinLevel/MaxLevel (0x0002/0x0003): on **fw 132** the writes succeed and the firmware enforces the window on HA commands *and* on the physical wall button (sniffer- and hardware-proven, 16/16 writes SUCCESS); on **fw 129** the device answers `READ_ONLY` (0x88) to everyone including the Tuya gateway itself (27/27), and the entity surfaces that as a visible error rather than failing silently. Neither revision has a writable Tuya min/max attr or an `0xEF00` DP (unlike the TS110D sibling). The quirk refuses `min > max` itself, because the device stores an inverted window without complaint. **Indicator mode** is written as `uint8` (0x20) — fw 132 rejects the upstream `enum8` with `INVALID_DATA_TYPE`; this fixes fw 132 and knowingly breaks the same control on fw 129, which wants `enum8`. No single type serves both. **Upgrading from 1.3.0:** the two brightness limits per gang were `sensor`s and are `number`s in 1.3.1 — same unique_id, different platform, so the old `sensor.<dimmer>_{min,max}_brightness_{1,2}` rows linger in the entity registry as permanently unavailable alongside the new `number.*` ones. Delete the stale `sensor.*` rows (Settings → Devices & Services → Entities) and repoint any dashboard card or automation at the `number.*` ids. **Power-on behaviour/level removed** (StartUpOnOff 0x4003 / StartUpCurrentLevel 0x4000 are ACKed+stored but never applied at power-up, and the app has no power-on setting for this SKU — dead controls). Transition-time/on-level/move-rate + duplicate Tuya power-on/child-lock + per-endpoint firmware/OTA suppressed |
+| 40 | WOOW WO_50802_8 (永恆3路模組) | TS0003 3-Gang Wiring Module | `_TZ3000_e5iaacsp` | `ts0003_switch_TZ3000_e5iaacsp.py` | `switch` ×3 + `select` | Light→Switch on all three gangs; **Tuya Spell sent as one unsplit request** so the gangs stay independent (zha-quirks before 2.3.0 splits it, and one command then switches all three relays); global Power On State select; Switch Type and Indicator Mode intentionally omitted; firmware/OTA suppressed |
 
 ---
 
@@ -322,6 +323,34 @@ join/reconfigure so the device stops echoing a report from every endpoint (other
 toggled all gangs together — #1580/#1613). Indicator (0x8001) and power-on (0x8002) selects are
 **intentionally omitted** — this single-fire firmware ACKs those ZCL writes but does not apply
 them, and there is no `0xEF00` DP channel over ZHA. Firmware/OTA `update` entity suppressed.
+
+---
+
+### WOOW WO_50802_8 永恆3路模組 (`_TZ3000_e5iaacsp`, model `TS0003`)
+
+3-gang wiring module with dry-contact relays (NO/COM/NC) and three wall-switch inputs. Standard
+ZCL, one OnOff cluster per gang, no `0xEF00`.
+
+| Feature | Cluster | Attribute | EP | Entity Type | Description |
+|---------|---------|-----------|-----|-------------|-------------|
+| Switch (per gang) | 0x0006 | `on_off` | 1, 2, 3 | Standard | Gang 1-3 On/Off |
+| Power On State | 0x0006 | `power_on_state` | 1 | Config | Off / On / LastState (global) |
+
+**Already paired before installing this quirk?** Press **Reconfigure** once on the ZHA device page.
+The gangs stay linked until then. The fix survives a power cycle.
+
+**Output style is set by the slide switch on the board**, and applies to HA commands and wall
+switches alike:
+
+| Slide switch | Behaviour |
+|---|---|
+| 自鎖 | Relay stays on until switched off (lights) |
+| 點動 | Relay releases by itself after about 0.6 s (roller doors, door locks) |
+
+> **Switch Type (0xE001/0xD030) and Indicator Mode (0x8001) are intentionally NOT exposed.**
+> Switch Type must stay at Toggle: Momentary flips the relay twice per press and, with the slide
+> switch on 點動, chattered a relay for over a minute. Indicator Mode has nothing to control,
+> because the only LED is the pairing indicator.
 
 ---
 
@@ -966,6 +995,7 @@ Woow_ha_zha_quirk_component/
 │           ├── sm0308f_climate_TZC200_qbuzgrdocufrqgdu.py  # Simon 14-66E7109TY — SM0308F HVAC/AC panel
 │           ├── ts0001_switch_TZ3000_tqlv4ug4.py            # TS0001 single switch (+ tuucc0f5, voy7mbpw, 6m2xazd1 新版零火1開)
 │           ├── ts0002_switch_TZ3000_denobasq.py            # TS0002 dual switch (+ vnzfigh4 新版零火2開, zbzxnuaq)
+│           ├── ts0003_switch_TZ3000_e5iaacsp.py           # WOOW WO_50802_8 — TS0003 3-gang wiring module (Light→Switch)
 │           ├── ts0003_switch_TZ3000_ip6y7jj0.py            # WOOW 新版零火智能開關-3開 — TS0003 3-gang (Light→Switch)
 │           ├── ts0003_switch_TZ3002_wt4t1anwyef42zv4.py    # Simon 11-241E8003TY — TS0003 3-gang (Light→Switch)
 │           ├── ts0003_switch_TZ3210_z9wuslixqsbfizut.py    # Simon 6-66E8003 — TS0003 3-gang switch

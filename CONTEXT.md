@@ -35,7 +35,9 @@ _Avoid_: HA scene (ambiguous with the above)
 ### Panels and buttons
 
 **Gang**:
-One button position on a multi-button wall panel, backed by its own Zigbee endpoint.
+One independently controlled position of a multi-way switch device, backed by its own Zigbee
+endpoint. On a wall panel it is a button position; on a wiring module, which has no buttons of its
+own, it is one switched output.
 _Avoid_: channel, button, position, key
 
 **Gang Mode**:
@@ -145,6 +147,11 @@ _Avoid_: learn, capture
 A zigpy device definition that corrects or extends how ZHA interprets a specific
 manufacturer/model, keyed on the pair of the two.
 _Avoid_: device handler, custom device
+
+**Tuya Spell**:
+A one-time handshake, performed when a device is paired or reconfigured, that makes some Tuya
+firmware treat its Gangs as independent. Without it, commanding one Gang moves the others too.
+_Avoid_: magic spell, unlock; activation (see **Commit Condition**, a different thing)
 
 **Datapoint (DP)**:
 A numbered value in Tuya's own model of a device, as the cloud and the app see it. Tuya's

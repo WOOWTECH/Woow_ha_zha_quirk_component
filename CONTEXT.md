@@ -153,6 +153,17 @@ A one-time handshake, performed when a device is paired or reconfigured, that ma
 firmware treat its Gangs as independent. Without it, commanding one Gang moves the others too.
 _Avoid_: magic spell, unlock; activation (see **Commit Condition**, a different thing)
 
+**Relay Linkage**:
+Commanding one Gang physically switches the relays of other Gangs too. Only watching the loads can
+prove or rule it out; Home Assistant's state cannot.
+_Avoid_: gangs toggle together, 連動 — say which of the two it is (see **Report Echo**)
+
+**Report Echo**:
+Commanding one Gang makes the device report a change on other Gangs whose relays did not move, so
+only Home Assistant's state is wrong. Easily mistaken for **Relay Linkage** when nobody is watching
+the loads.
+_Avoid_: gangs toggle together, 連動, linked gangs
+
 **Datapoint (DP)**:
 A numbered value in Tuya's own model of a device, as the cloud and the app see it. Tuya's
 documentation, the cloud API and the app are all written in DPs, so DP numbers are the bridge

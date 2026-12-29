@@ -55,7 +55,7 @@ class EnchantedDeviceV2(CustomDeviceV2, BaseEnchantedDevice):
 
     The spell only works as ONE Read Attributes request. zigpy's
     `read_attributes()` sends at most 5 attributes per request, and zha-quirks
-    before 2.3.0 casts this 6-attribute spell through it, so there it goes out as
+    before 2.2.2 casts this 6-attribute spell through it, so there it goes out as
     two requests (fixed upstream in zha-device-handlers #5307).
     `read_attributes_raw()` never splits, whichever version HA ships.
     """

@@ -49,7 +49,7 @@
 | 3 | Simon i7 S2100-1003 | 3-Gang Smart Switch | `_TZ2000_bi57zocaqionffns` | `simon_i7_s2100.py` | `switch` | Indicator LED + All On/Off virtual endpoint |
 | 4 | Simon i7 S2100-1004 | 4-Gang Smart Switch | `_TZ2000_o1yvtxphiwt5cwif` | `simon_i7_s2100.py` | `switch` | Indicator LED + All On/Off virtual endpoint |
 | 5 | Tuya TS0001 | 1-Gang Switch Module | `_TZ3000_tqlv4ug4` (also `_TZ3000_tuucc0f5`, `_TZ3000_voy7mbpw`, `_TZ3000_6m2xazd1` = 新版零火智能開關-1開) | `ts0001_switch_TZ3000_tqlv4ug4.py` | `switch` | Light-to-switch fix, external switch type, power-on state, indicator mode, firmware suppressed |
-| 6 | Tuya TS0002 | 2-Gang Switch Module | `_TZ3000_denobasq` (also `_TZ3000_vnzfigh4` = 新版零火智能開關-2開, `_TZ3000_zbzxnuaq`) | `ts0002_switch_TZ3000_denobasq.py` | `switch` | Light-to-switch fix (ON_OFF_SWITCH), **Tuya spell (EnchantedDeviceV2) so the two gangs stay independent** — without it the device echoes a report from every endpoint on any command and both gangs toggle together (#1580/#1613), global power-on state, indicator mode, firmware suppressed |
+| 6 | Tuya TS0002 | 2-Gang Switch Module | `_TZ3000_denobasq` (also `_TZ3000_vnzfigh4` = 新版零火智能開關-2開, `_TZ3000_zbzxnuaq`) | `ts0002_switch_TZ3000_denobasq.py` | `switch` | Light-to-switch fix (ON_OFF_SWITCH), **Tuya Spell sent as one unsplit request** so the two gangs stay independent — without it one command switches both relays ([see below](#gangs-switching-together-press-reconfigure-once)), global power-on state, indicator mode, firmware suppressed |
 | 7 | Tuya TS0601 Roller Shade | Roller Shade Motor | `_TZE284_qxjkdfyt` | `ts0601_cover_TZE284_qxjkdfyt.py` | `cover` | Motor direction, limit switches, motor mode |
 | 8 | Tuya TS0601 Ceiling Fan | Ceiling Fan + Light | `_TZE200_hmgktzj2` | `ts0601_fan_TZE200_hmgktzj2.py` | `fan` + `light` + `select` | 6-speed fan, 3 presets, direction control, 3-level color temp |
 | 9 | Gledopto GL-SPI-206P | SPI LED Controller | `_TZE284_gt5al3bl` | `ts0601_light_TZE284_gt5al3bl.py` | `light` | RGBCW color, **44 scenes as light effects** (full app library), pixel count, chip type config |
@@ -77,13 +77,13 @@
 | 31 | Tuya 20-BCM100DB | TS0601 Curtain Track | `_TZE200_eegnwoyw` | `ts0601_cover_TZE200_eegnwoyw.py` | `cover` + `switch` + `binary_sensor` + `sensor` | Sibling of 19-BCM500DS — identical DP layout and `ReversedControlCover` / `invert=True` workaround |
 | 32 | Tuya 21-TYZGTH1CH-D1RF | TS000F 1-CH Temp/Humidity Controller | `_TZ3218_7fiyo3kv` | `ts000f_temphum_ctrl_TZ3218_7fiyo3kv.py` | `switch` + `sensor` ×4 + `number` ×4 + `select` | Hybrid: the relay is **standard ZCL OnOff** (DP1 is an echo-only mirror whose writes are ignored), while temp/humidity + calibration ride the 0xEF00 DPs; `replaces_endpoint` makes the relay a `switch`; OnOff bind/report kept so relay state pushes |
 | 33 | WOOW WO_40117 (MTG235-ZB-RL) | TS0601 mmWave Human-Presence Sensor + relay | `_TZE204_clrdrnya` | `ts0601_presence_TZE204_clrdrnya.py` | `binary_sensor` + `sensor` ×4 + `number` ×8 + `select` ×5 | 24 GHz radar occupancy (`binary_sensor`) + target-distance/illuminance sensors + built-in breaker (relay) mode/status/polarity selects + full radar tuning `number`s. Reproduces the proven upstream `zhaquirks.tuya.tuya_motion` map but **corrects two app-scale bugs** (illuminance ÷10, entry filter-time ÷100), adds self-test (DP6) + parameter-result (DP113) diagnostics, and suppresses the inert firmware/OTA entity. Upstream also ships a **v2** quirk for this signature, so `quirk_priority.py` keeps the woow quirk authoritative (demotes the competing upstream v2 registration) |
-| 34 | WOOW 新版零火智能開關-3開 | TS0003 3-Gang Switch Module | `_TZ3000_ip6y7jj0` | `ts0003_switch_TZ3000_ip6y7jj0.py` | `switch` ×3 + `select` ×2 | 3-gang sibling of the 1開/2開; overrides device_type 0x0100→ON_OFF_SWITCH so all 3 become `switch`, **Tuya spell (EnchantedDeviceV2) keeps the three gangs independent** (without it any command toggled all gangs together — #1580/#1613), `WoowIndicatorMode` indicator select + single **global** power-on select (EP2/EP3 0x8002 return UNSUPPORTED over ZHA; per-gang restart status is a Tuya-gateway DP feature, not ZCL-reachable), firmware/OTA suppressed |
+| 34 | WOOW 新版零火智能開關-3開 | TS0003 3-Gang Switch Module | `_TZ3000_ip6y7jj0` | `ts0003_switch_TZ3000_ip6y7jj0.py` | `switch` ×3 + `select` ×2 | 3-gang sibling of the 1開/2開; overrides device_type 0x0100→ON_OFF_SWITCH so all 3 become `switch`, **Tuya Spell sent as one unsplit request** so the three gangs stay independent — without it one command switches all three relays ([see below](#gangs-switching-together-press-reconfigure-once)), `WoowIndicatorMode` indicator select + single **global** power-on select (EP2/EP3 0x8002 return UNSUPPORTED over ZHA; per-gang restart status is a Tuya-gateway DP feature, not ZCL-reachable), firmware/OTA suppressed |
 | 35 | WOOW 新版單火智能開關-1開 (WO_50804_1S) | TS0011 1-Gang Switch (single-live-wire 單火) | `_TZ3000_2xmrrjir` | `ts0001_switch_TZ3000_tqlv4ug4.py` | `switch` | Single-fire 1開; device_type 0x0100→ON_OFF_OUTPUT (Light→Switch) + `TuyaZBOnOffAttributeCluster`; indicator (0x8001) and power-on (0x8002) selects **intentionally omitted** — this firmware ACKs the ZCL writes but never applies them and has no `0xEF00` DP channel over ZHA, so exposing them would be misleading non-functional controls; firmware/OTA suppressed |
-| 36 | WOOW 新版單火智能開關-3開 | TS0013 3-Gang Switch (single-live-wire 單火) | `_TZ3000_dqf2oiyz` | `ts0003_switch_TZ3000_ip6y7jj0.py` | `switch` ×3 | Single-fire twin of the 零火 3開 (`_TZ3000_ip6y7jj0`); device_type 0x0100→ON_OFF_SWITCH on all three gangs + **Tuya spell (EnchantedDeviceV2) keeps the gangs independent**; indicator/power-on selects omitted (single-fire firmware ACKs-but-ignores them, no `0xEF00` DP channel); firmware/OTA suppressed |
+| 36 | WOOW 新版單火智能開關-3開 | TS0013 3-Gang Switch (single-live-wire 單火) | `_TZ3000_dqf2oiyz` | `ts0003_switch_TZ3000_ip6y7jj0.py` | `switch` ×3 | Single-fire twin of the 零火 3開 (`_TZ3000_ip6y7jj0`); device_type 0x0100→ON_OFF_SWITCH on all three gangs + **Tuya Spell sent as one unsplit request** so the gangs stay independent ([see below](#gangs-switching-together-press-reconfigure-once)); indicator/power-on selects omitted (single-fire firmware ACKs-but-ignores them, no `0xEF00` DP channel); firmware/OTA suppressed |
 | 37 | WOOW WO_40116 (MTG275-ZB-RL) | TS0601 mmWave Human-Presence Sensor + relay (ceiling 吸頂式) | `_TZE204_dtzziy1e` | `ts0601_presence_TZE204_dtzziy1e.py` | `binary_sensor` + `sensor` ×4 + `number` ×8 + `select` ×5 | Ceiling-mounted sibling of 33-WO_40117 (`_TZE204_clrdrnya`); the Tuya thing-model is byte-for-byte identical, so it **mirrors the clrdrnya DP map verbatim** (same illuminance ÷10 / entry-filter ÷100 corrections) and adds DP6 self-test + DP113 parameter-result diagnostics; inert firmware/OTA entity suppressed |
 | 38 | WOOW WO_50801_5 | TS130F Dry-Contact Curtain Module (窗簾比例模組) | `_TZ3000_9hadsgq9` | `ts130f_cover_TZ3000_9hadsgq9.py` | `cover` + `select` + `number` | Standard-ZCL WindowCovering curtain switch (the Tuya `clkg` DPs are translated to ZCL 0x0102 by the gateway MCU, so ZHA builds the cover natively); `WoowTS130FCover` swaps `up_open`↔`down_close` (this firmware runs open/close inverted while position set/report stays correct); Motor Direction select (0xF002) + Calibration Time number (0xF003 is stored in **deciseconds** → `multiplier=0.1` shows real seconds 1-900 s, 0.1 s steps, decimals supported, writable at **any** cover position unlike the app); window-covering-type + firmware/OTA entities suppressed |
 | 39 | Simon 241E8016TY | TS0052 2-Gang Dimmer | `_TZ3002_cqpubrcz` | `ts0052_dimmer_TZ3002_cqpubrcz.py` | `light` ×2 + `select` + `number` ×4 | Standard-ZCL 2-gang dimmer (both endpoints are real gangs, no Tuya `0xEF00`); on/off + brightness per gang + indicator LED mode (OnOff 0x8001). **Built to the `app_version` 132 standard** — this SKU ships in two firmware revisions that are identical in every identity field except Basic `app_version`, so `QuirkBuilder` cannot tell them apart and one registration has to serve both ([ADR 0003](docs/adr/0003-firmware-divergence-within-one-quirk-registration.md)). **Min/max brightness** are four writable `%` `number`s (one pair per gang) on standard MinLevel/MaxLevel (0x0002/0x0003): on **fw 132** the writes succeed and the firmware enforces the window on HA commands *and* on the physical wall button (sniffer- and hardware-proven, 16/16 writes SUCCESS); on **fw 129** the device answers `READ_ONLY` (0x88) to everyone including the Tuya gateway itself (27/27), and the entity surfaces that as a visible error rather than failing silently. Neither revision has a writable Tuya min/max attr or an `0xEF00` DP (unlike the TS110D sibling). The quirk refuses `min > max` itself, because the device stores an inverted window without complaint. **Indicator mode** is written as `uint8` (0x20) — fw 132 rejects the upstream `enum8` with `INVALID_DATA_TYPE`; this fixes fw 132 and knowingly breaks the same control on fw 129, which wants `enum8`. No single type serves both. **Upgrading from 1.3.0:** the two brightness limits per gang were `sensor`s and are `number`s in 1.3.1 — same unique_id, different platform, so the old `sensor.<dimmer>_{min,max}_brightness_{1,2}` rows linger in the entity registry as permanently unavailable alongside the new `number.*` ones. Delete the stale `sensor.*` rows (Settings → Devices & Services → Entities) and repoint any dashboard card or automation at the `number.*` ids. **Power-on behaviour/level removed** (StartUpOnOff 0x4003 / StartUpCurrentLevel 0x4000 are ACKed+stored but never applied at power-up, and the app has no power-on setting for this SKU — dead controls). Transition-time/on-level/move-rate + duplicate Tuya power-on/child-lock + per-endpoint firmware/OTA suppressed |
-| 40 | WOOW WO_50802_8 (永恆3路模組) | TS0003 3-Gang Wiring Module | `_TZ3000_e5iaacsp` | `ts0003_switch_TZ3000_e5iaacsp.py` | `switch` ×3 + `select` | Light→Switch on all three gangs; **Tuya Spell sent as one unsplit request** so the gangs stay independent (zha-quirks before 2.3.0 splits it, and one command then switches all three relays); global Power On State select; Switch Type and Indicator Mode intentionally omitted; firmware/OTA suppressed |
+| 40 | WOOW WO_50802_8 (永恆3路模組) | TS0003 3-Gang Wiring Module | `_TZ3000_e5iaacsp` | `ts0003_switch_TZ3000_e5iaacsp.py` | `switch` ×3 + `select` | Light→Switch on all three gangs; **Tuya Spell sent as one unsplit request** so the gangs stay independent (zha-quirks before 2.2.2 splits it, and one command then switches all three relays); global Power On State select; Switch Type and Indicator Mode intentionally omitted; firmware/OTA suppressed |
 
 ---
 
@@ -318,9 +318,9 @@ Same standard-ZCL 3-gang shape (EP1/2/3, OnOff 0x0006 per gang; no `0xEF00`), re
 | Switch (per gang) | 0x0006 | `on_off` | 1, 2, 3 | Standard | Gang 1-3 On/Off (`TuyaZBOnOffAttributeCluster`) |
 
 Fixes the same two problems as the 零火 sibling: (1) device_type 0x0100→0x0004 per gang so all
-three render as `switch` (not light); (2) **`EnchantedDeviceV2` re-casts the Tuya spell** on
-join/reconfigure so the device stops echoing a report from every endpoint (otherwise any command
-toggled all gangs together — #1580/#1613). Indicator (0x8001) and power-on (0x8002) selects are
+three render as `switch` (not light); (2) **`EnchantedDeviceV2` casts the Tuya Spell** on
+join/Reconfigure so that commanding one gang stops switching the others
+([see below](#gangs-switching-together-press-reconfigure-once)). Indicator (0x8001) and power-on (0x8002) selects are
 **intentionally omitted** — this single-fire firmware ACKs those ZCL writes but does not apply
 them, and there is no `0xEF00` DP channel over ZHA. Firmware/OTA `update` entity suppressed.
 
@@ -354,9 +354,30 @@ switches alike:
 
 ---
 
+### Gangs switching together? Press Reconfigure once
+
+These multi-gang switches keep their gangs independent only after a one-time handshake, the Tuya
+Spell, which must arrive as a single request. zha-quirks before 2.2.2 (Home Assistant before
+2026.9.2) can split it in two. The switch then moves **every** relay when Home Assistant commands
+one gang, while its wall buttons still work normally.
+
+**Fix:** update this integration to 1.4.4 or later, restart Home Assistant, then press
+**Reconfigure** once on the ZHA device page of each affected switch. Updating and restarting alone
+do not fix a switch that is already paired. The fix survives a power cycle.
+
+| Switch | Manufacturer / model | Status |
+|---|---|---|
+| 新版零火智能開關-2開 | `_TZ3000_vnzfigh4` / TS0002 | Fixed in 1.4.4, verified on hardware |
+| 新版零火智能開關-3開 | `_TZ3000_ip6y7jj0` / TS0003 | Fixed in 1.4.4, verified on hardware |
+| WO_50802_8 永恆3路模組 | `_TZ3000_e5iaacsp` / TS0003 | Fixed in 1.4.2, verified on hardware |
+| 新版單火智能開關-3開 | `_TZ3000_dqf2oiyz` / TS0013 | Fixed in 1.4.4, not yet tested on hardware |
+| TS0002 2-gang modules | `_TZ3000_denobasq`, `_TZ3000_zbzxnuaq` / TS0002 | Fixed in 1.4.4, not yet tested on hardware |
+
+---
+
 ### Tuya TS0002 (`_TZ3000_denobasq`, `_TZ3000_vnzfigh4`, `_TZ3000_zbzxnuaq`)
 
-2-gang version with both endpoints fixed from `ON_OFF_LIGHT` to `ON_OFF_OUTPUT`.
+2-gang version with both endpoints fixed from `ON_OFF_LIGHT` to `ON_OFF_SWITCH`.
 `_TZ3000_vnzfigh4` is the WOOW "新版零火智能開關-2開". Shared builder; the redundant
 firmware/OTA update entity is suppressed and the indicator select uses the
 `WoowIndicatorMode` labels (Off / Switch Status / Switch Position).

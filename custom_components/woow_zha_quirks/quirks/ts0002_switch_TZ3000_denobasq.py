@@ -34,17 +34,28 @@ from zhaquirks.tuya import (
 
 ONOFF = TuyaZBOnOffAttributeCluster.cluster_id          # 0x0006
 
+# Basic attributes of the Tuya Spell, in the order zhaquirks reads them.
+SPELL_ATTRIBUTES = [0x0004, 0x0000, 0x0001, 0x0005, 0x0007, 0xFFFE]
+
 
 class EnchantedDeviceV2(CustomDeviceV2, BaseEnchantedDevice):
-    """v2 device class that casts the Tuya 'spell' on join.
+    """v2 device class that casts the Tuya Spell on join and on Reconfigure.
 
-    Without the spell these TS0002 units echo a state report from EVERY endpoint
-    whenever ANY endpoint receives an on/off command, so HA sees all gangs toggle
-    together (a command to gang 1 makes the device report gang 2 changed too).
-    The upstream `zhaquirks.tuya.ts000x.Switch_2G_GPP` inherits `EnchantedDevice`
-    for exactly this reason; our v2 quirk replaced it, so it must re-cast the
-    spell to keep the gangs INDEPENDENT. See zha-device-handlers #1580 / #1613.
+    Without the spell a TS0002 switches the relays of EVERY gang
+    whenever ANY gang is commanded. The upstream `zhaquirks.tuya.ts000x.Switch_2G_GPP`
+    inherits `EnchantedDevice` for this reason; our v2 quirk replaced it, so it must
+    cast the spell itself. See zha-device-handlers #1580 / #1613.
+
+    The spell only works as ONE Read Attributes request. zigpy's
+    `read_attributes()` sends at most 5 attributes per request, and zha-quirks
+    before 2.2.2 casts this 6-attribute spell through it, so there it goes out as
+    two requests (fixed upstream in zha-device-handlers #5307).
+    `read_attributes_raw()` never splits, whichever version HA ships.
     """
+
+    async def spell_attribute_reads(self) -> None:
+        """Cast the 'attribute read' spell as a single, unsplit request."""
+        await self.endpoints[1].basic.read_attributes_raw(SPELL_ATTRIBUTES)
 
 
 class WoowIndicatorMode(t.enum8):
@@ -77,8 +88,8 @@ def _build_2gang(manufacturer: str) -> None:
     """
     (
         QuirkBuilder(manufacturer, "TS0002")
-        # ── Cast the Tuya spell on join so the gangs stay INDEPENDENT (else the
-        #    device echoes a report from every endpoint on any on/off command). ──
+        # ── Cast the Tuya spell on join so the gangs stay INDEPENDENT (else a
+        #    command to one gang switches the relays of all of them). ──
         .device_class(EnchantedDeviceV2)
         # ── device_type per gang → ON_OFF_SWITCH (0x0004): switch, not light. ──
         .replaces_endpoint(endpoint_id=1, device_type=zha.DeviceType.ON_OFF_SWITCH)

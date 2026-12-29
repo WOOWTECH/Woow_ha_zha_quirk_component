@@ -168,6 +168,17 @@ def _loaded_zha_entry(hass: HomeAssistant):
     return None
 
 
+async def _async_reload_zha(hass: HomeAssistant, entry_id: str) -> bool:
+    """Reload ZHA once. False if the reload raised; never retried."""
+    try:
+        await hass.config_entries.async_reload(entry_id)
+    except Exception as exc:  # noqa: BLE001 - never loop on a failed reload
+        _LOGGER.error("%s: ZHA reload failed (%s) — leaving ZHA to HA, no retry",
+                      DOMAIN, exc)
+        return False
+    return True
+
+
 async def _async_heal(hass: HomeAssistant) -> None:
     """One-shot: detect unquirked devices and reload ZHA once to heal them."""
     if hass.data.get(DATA_HEAL_DONE):
@@ -208,11 +219,14 @@ async def _async_heal(hass: HomeAssistant) -> None:
     hass.data[DATA_HEAL_DONE] = True
     _LOGGER.warning("%s: %d device(s) unquirked (load-order race) — reloading ZHA to "
                     "heal: %s", DOMAIN, len(unquirked), unquirked)
-    try:
-        await hass.config_entries.async_reload(entry.entry_id)
-    except Exception as exc:  # noqa: BLE001 - never loop on a failed reload
-        _LOGGER.error("%s: ZHA reload failed (%s) — leaving ZHA to HA, no retry",
-                      DOMAIN, exc)
+    # The reload runs in its own task, tied to hass and shielded: this heal is cancelled
+    # when the woow entry unloads, and a ZHA reload cut off halfway leaves ZHA down.
+    if not await asyncio.shield(
+        hass.async_create_background_task(
+            _async_reload_zha(hass, entry.entry_id),
+            name="woow_zha_quirks quirk_heal ZHA reload",
+        )
+    ):
         return
 
     await asyncio.sleep(SETTLE_SECONDS)
@@ -245,6 +259,7 @@ async def async_setup_quirk_heal(hass: HomeAssistant, entry: ConfigEntry) -> Non
         # blocking Home Assistant from wrapping up the start up phase" (1.4.2 and earlier).
         # Tied to the entry, so an unload/reload inside the wait cancels this heal
         # instead of leaving it running next to the one the new setup starts.
+        # A ZHA reload already under way is not cancelled with it (see _async_heal).
         entry.async_create_background_task(
             hass, _async_heal(hass), name="woow_zha_quirks quirk_heal"
         )

@@ -14,8 +14,15 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow
 from homeassistant.core import CoreState, HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    MockModule,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
 
 from custom_components.woow_zha_quirks.const import DOMAIN
 # Bound at collection time, before the autouse `no_quirk_heal` stub replaces it.
@@ -109,3 +116,62 @@ async def test_heal_stops_if_another_heal_finished_while_it_waited(
         await REAL_HEAL(hass)
 
     find_unquirked.assert_not_called()
+
+
+@pytest.mark.real_quirk_heal
+@pytest.mark.parametrize("reload_woow_during", ["unload", "setup"])
+async def test_reloading_woow_does_not_abort_the_heals_zha_reload(
+    hass: HomeAssistant, reload_woow_during: str
+) -> None:
+    """Reloading woow while the heal is reloading ZHA must still leave ZHA loaded.
+
+    Only the heal itself belongs to the woow entry. A ZHA reload cut off halfway
+    leaves ZHA down, and the one-shot guard means no later heal would bring it back.
+    """
+    from custom_components.woow_zha_quirks import quirk_heal
+
+    reached = asyncio.Event()
+    release = asyncio.Event()
+    healing = False
+
+    async def _pause(phase: str) -> bool:
+        if healing and phase == reload_woow_during:
+            reached.set()
+            await release.wait()
+        return True
+
+    async def _setup_zha(_hass, _entry) -> bool:
+        return await _pause("setup")
+
+    async def _unload_zha(_hass, _entry) -> bool:
+        return await _pause("unload")
+
+    mock_integration(
+        hass,
+        MockModule("zha", async_setup_entry=_setup_zha, async_unload_entry=_unload_zha),
+    )
+    mock_platform(hass, "zha.config_flow")
+    zha = MockConfigEntry(domain="zha")
+    zha.add_to_hass(hass)
+    with mock_config_flow("zha", ConfigFlow):
+        assert await hass.config_entries.async_setup(zha.entry_id)
+    healing = True
+
+    woow = MockConfigEntry(domain=DOMAIN, title="WOOW ZHA Quirks")
+    woow.add_to_hass(hass)
+    with (
+        mock_config_flow("zha", ConfigFlow),
+        patch.object(quirk_heal, "_get_gateway", return_value=MagicMock()),
+        patch.object(quirk_heal, "_find_unquirked", return_value=["00:11"]),
+        patch.object(quirk_heal, "_zha_healthy", return_value=True),
+    ):
+        assert await hass.config_entries.async_setup(woow.entry_id)
+        await asyncio.wait_for(reached.wait(), timeout=5)
+
+        assert await hass.config_entries.async_reload(woow.entry_id)
+        release.set()
+        # ZHA's setup lock is held until its reload is over, however that ended.
+        async with asyncio.timeout(5), zha.setup_lock:
+            pass
+
+    assert zha.state is ConfigEntryState.LOADED

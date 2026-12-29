@@ -10,9 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Superseded PR runs are cancelled; every commit on main gets a complete run, because
-  # only commits with a green run are pinned (Q606).
+  # Superseded PR runs are cancelled. Every commit on main gets a complete run, because
+  # only commits with a green run are pinned: each has a group of its own, since GitHub
+  # cancels an older pending run in a shared group even without cancel-in-progress.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

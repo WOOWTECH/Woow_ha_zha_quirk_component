@@ -27,7 +27,7 @@ import pytest
 
 pytest.importorskip("zigpy", reason="zigpy requires Python 3.12+")
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 QUIRK_PY = (
     REPO_ROOT
     / "custom_components"
@@ -61,22 +61,27 @@ def level_cluster():
 
 
 def test_percent_conversion_spans_the_scale():
-    assert quirk._level_to_pct(0) == 0
+    """The device's own scale is 1-based: raw 0 reads 1 %, not 0 % (ADR 0008)."""
+    assert quirk._level_to_pct(0) == 1
     assert quirk._level_to_pct(quirk.LEVEL_FULL_SCALE) == 100
 
 
 def test_measured_levels_convert_to_sensible_percents():
-    """Values captured off the bench unit during a live slide."""
-    assert quirk._level_to_pct(19) == 7
-    assert quirk._level_to_pct(133) == 52
-    assert quirk._level_to_pct(196) == 77
+    """Raw levels captured off the bench unit during a live slide.
+
+    Only the raw values come from the device; the percents are this quirk's 1-based
+    conversion of them (ADR 0008), not readings.
+    """
+    assert quirk._level_to_pct(19) == 8
+    assert quirk._level_to_pct(133) == 53
+    assert quirk._level_to_pct(196) == 78
 
 
 def test_conversion_is_none_safe_and_clamped():
     """The UI must not raise on a missing or out-of-range value."""
     assert quirk._level_to_pct(None) is None
     assert quirk._level_to_pct("nonsense") is None
-    assert quirk._level_to_pct(-5) == 0
+    assert quirk._level_to_pct(-5) == 1
     assert quirk._level_to_pct(999) == 100
 
 
@@ -91,11 +96,10 @@ def test_full_brightness_is_not_reported_as_the_non_value_sentinel(level_cluster
 
 
 @pytest.mark.parametrize("raw", [0, 1, 19, 133, 196, 254])
-def test_ordinary_levels_pass_through_untouched(level_cluster):
+def test_ordinary_levels_pass_through_untouched(level_cluster, raw):
     """Only the sentinel is rewritten; every other level is the device's own."""
-    for raw in (0, 1, 19, 133, 196, 254):
-        level_cluster._update_attribute(CURRENT_LEVEL, raw)
-        assert level_cluster.get("current_level") == raw
+    level_cluster._update_attribute(CURRENT_LEVEL, raw)
+    assert level_cluster.get("current_level") == raw
 
 
 def test_other_attributes_are_not_clamped(level_cluster):

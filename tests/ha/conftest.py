@@ -25,13 +25,17 @@ def auto_enable_custom_integrations(hass, enable_custom_integrations):
 
 
 @pytest.fixture(autouse=True)
-def no_quirk_heal():
-    """Stop quirk_heal from waiting a real minute for a ZHA gateway that isn't there.
+def no_quirk_heal(request):
+    """Keep quirk_heal's minute-long wait for a ZHA gateway out of unrelated tests.
 
-    `_async_heal` is the one hook scheduled as a *foreground* task, so
-    `hass.async_block_till_done()` waits on its bounded 6x10 s gateway retry. Every other
-    hook uses `async_create_background_task`, which block-till-done ignores.
+    Since 1.4.3 the heal runs as an entry background task, so block-till-done no longer
+    waits on it; it is stubbed only so it does not run in tests that are not about it.
+    (orphan_sweep still schedules a plain task, but its sweep has no await and finishes
+    at once.) Tests marked `real_quirk_heal` get the real one.
     """
+    if request.node.get_closest_marker("real_quirk_heal"):
+        yield
+        return
     with patch(
         "custom_components.woow_zha_quirks.quirk_heal._async_heal",
         new=AsyncMock(return_value=None),

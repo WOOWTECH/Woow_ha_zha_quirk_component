@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Superseded PR runs are cancelled. Every commit on main gets a complete run, because
+  # only commits with a green run are pinned: each has a group of its own, since GitHub
+  # cancels an older pending run in a shared group even without cancel-in-progress.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The Home Assistant release the reference boxes run; requirements-test.txt pins the
+  # same release for the pytest suite.
+  # generic-x86-64-homeassistant:2026.7.2, pinned by digest.
+  HA_IMAGE: ghcr.io/home-assistant/generic-x86-64-homeassistant@sha256:c671806a9dbc66c8d954d36d1b3b6625cfa9cfdb82a70bac6b98c8ccbc3169b8
+  # The same release's dependency pins, so the test venv resolves like the real image.
+  HA_CONSTRAINTS: https://raw.githubusercontent.com/home-assistant/core/2026.7.2/homeassistant/package_constraints.txt
+  # Pinned so a new hassfest cannot turn CI red without a change here.
+  HASSFEST_IMAGE: ghcr.io/home-assistant/hassfest@sha256:26397c976eabb4f614cb11359c84afab05eb17c53b633a0ef4a891e00c5fdc94
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: hassfest
+        # One finding is accepted, by design: hassfest wants `zha` in dependencies or
+        # after_dependencies because the hooks import homeassistant.components.zha. Either
+        # key makes ZHA set up before this integration, which is exactly the load order
+        # that leaves devices unquirked (docs/adr/0005-config-entry-setup.md). Every other
+        # hassfest ERROR fails the job -- and so does that one going missing, which is
+        # what declaring zha in either key would do.
+        run: |
+          set -o pipefail
+          python3 - <<'PY'
+          import json, sys
+          m = json.load(open("custom_components/woow_zha_quirks/manifest.json"))
+          bad = [k for k in ("dependencies", "after_dependencies") if "zha" in m.get(k, [])]
+          if bad:
+              print(f"::error::manifest.json declares zha in {bad}; see docs/adr/0005-config-entry-setup.md")
+              sys.exit(1)
+          PY
+          docker run --rm -v "$GITHUB_WORKSPACE:/github/workspace" "$HASSFEST_IMAGE" \
+            2>&1 | tee hassfest.log || true
+          grep -q '^Integrations: 1$' hassfest.log \
+            || { echo "::error::hassfest did not run to completion"; exit 1; }
+          accepted="[ERROR] [DEPENDENCIES] Using component zha but it's not in 'dependencies' or 'after_dependencies'"
+          if grep -F '[ERROR]' hassfest.log | grep -vF "$accepted"; then
+            echo "::error::hassfest reported errors other than the accepted zha dependency"
+            exit 1
+          fi
+          grep -qF "$accepted" hassfest.log \
+            || { echo "::error::the accepted zha [DEPENDENCIES] finding is gone: is zha declared in manifest.json? (ADR 0005)"; exit 1; }
+
+  hacs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        with:
+          category: integration
+          comment: "false"
+
+  python:
+    name: syntax, imports and pytest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+      - name: Syntax
+        run: python -m compileall -q custom_components tests .github/scripts
+      - name: Install test requirements
+        run: python -m pip install -r requirements-test.txt -c "$HA_CONSTRAINTS"
+      - name: Imports
+        run: python .github/scripts/import_check.py
+      - name: pytest tests/ha
+        run: python -m pytest tests/ha -v
+      - name: pytest tests/standalone
+        # The standalone suite stubs homeassistant.* itself; the pytest plugin that
+        # pytest-homeassistant-custom-component registers would trip over the stubs.
+        run: python -m pytest tests/standalone -v -p no:homeassistant
+
+  offline-boot:
+    name: offline boot on HA 2026.7.2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Pull Home Assistant
+        run: docker pull "$HA_IMAGE"
+      - name: Boot with the pre-placed config entry and compare with the baseline
+        # Boots twice with --network none: once without the integration (the offline
+        # baseline) and once with it set up from a pre-placed core.config_entries entry.
+        # Fails on an ERROR line the baseline does not have, or on "Something is blocking
+        # Home Assistant from wrapping up the start up phase".
+        run: python3 .github/scripts/offline_boot.py check --image "$HA_IMAGE" --log-dir boot-logs
+      - name: Keep the boot logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: offline-boot-logs
+          path: boot-logs/*.log
+          if-no-files-found: warn

@@ -30,7 +30,7 @@ pytest.importorskip("zigpy", reason="zigpy requires Python 3.12+")
 from zigpy.exceptions import ZigbeeException  # noqa: E402
 from zigpy.zcl import Cluster  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 QUIRK_PY = (
     REPO_ROOT
     / "custom_components"

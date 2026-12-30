@@ -41,6 +41,8 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.start import async_at_start
 
+from .zha_import import async_get_zha
+
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "woow_zha_quirks"
@@ -59,14 +61,19 @@ MASS_OUTAGE_RATIO = 0.5
 DATA_HEAL_DONE = f"{DOMAIN}_heal_done"
 
 
-def _get_gateway(hass: HomeAssistant):
-    """Return the ZHA gateway, or None if ZHA is absent / not ready. Never raises."""
+async def _get_gateway(hass: HomeAssistant):
+    """Return the ZHA gateway, or None if ZHA is absent / not ready. Never raises.
+
+    Never imports ZHA in the event loop: None until ZHA is loaded (see zha_import.py).
+    """
     try:
-        from homeassistant.components.zha.helpers import get_zha_gateway
+        zha = await async_get_zha(hass)
     except ImportError:
         return None  # ZHA not installed
+    if zha is None:
+        return None  # ZHA not loaded yet
     try:
-        return get_zha_gateway(hass)
+        return zha.helpers.get_zha_gateway(hass)
     except (ValueError, KeyError):
         return None  # ZHA still coming up
 
@@ -187,7 +194,7 @@ async def _async_heal(hass: HomeAssistant) -> None:
     # Wait (bounded) for the gateway to be ready.
     gateway = None
     for _ in range(GATEWAY_RETRY_ATTEMPTS):
-        gateway = _get_gateway(hass)
+        gateway = await _get_gateway(hass)
         if gateway is not None:
             break
         await asyncio.sleep(GATEWAY_RETRY_DELAY)
@@ -231,7 +238,7 @@ async def _async_heal(hass: HomeAssistant) -> None:
 
     await asyncio.sleep(SETTLE_SECONDS)
 
-    gateway = _get_gateway(hass)
+    gateway = await _get_gateway(hass)
     if gateway is None:
         _LOGGER.warning("%s: ZHA gateway not back after reload", DOMAIN)
         return

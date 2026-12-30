@@ -44,6 +44,8 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.start import async_at_start
 
+from .zha_import import async_get_zha
+
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "woow_zha_quirks"
@@ -169,11 +171,13 @@ async def _activate_device(zdev: Any) -> bool:
 async def _async_activate(hass: HomeAssistant, *, force: bool = False) -> list[str]:
     """Activate all matched panels. Returns the ieees still **pending** ([] = nothing left)."""
     try:
-        from homeassistant.components.zha.helpers import get_zha_gateway
+        zha = await async_get_zha(hass)
     except ImportError:
         return []
+    if zha is None:
+        return [_ZHA_NOT_READY]  # ZHA not loaded yet (never imported in the loop)
     try:
-        gateway = get_zha_gateway(hass)
+        gateway = zha.helpers.get_zha_gateway(hass)
     except (ValueError, KeyError):
         return [_ZHA_NOT_READY]  # ZHA still coming up — retry
 

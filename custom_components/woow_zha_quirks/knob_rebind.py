@@ -51,6 +51,8 @@ from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.start import async_at_start
 
+from .zha_import import async_get_zha
+
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "woow_zha_quirks"
@@ -109,16 +111,19 @@ async def _async_rebind(hass: HomeAssistant, *, force: bool = False) -> int:
     call repeatedly: group creation and the ZDO group-bind are idempotent. ``force``
     ignores the dedup guard (used by the manual service).
     """
+    # Never import ZHA in the event loop: until ZHA is loaded, report pending and let the
+    # retry loop / registry events try again (see zha_import.py).
     try:
-        from homeassistant.components.zha.helpers import get_zha_gateway
-        from homeassistant.components.zha.websocket_api import ClusterBinding
-        from zha.zigbee.group import GroupMemberReference
+        zha = await async_get_zha(hass)
     except ImportError:
         _LOGGER.debug("%s: ZHA not installed; skipping knob rebind", DOMAIN)
         return 0
+    if zha is None:
+        _LOGGER.debug("%s: ZHA not loaded yet; will retry", DOMAIN)
+        return 1  # pending: ZHA still coming up
 
     try:
-        gateway = get_zha_gateway(hass)
+        gateway = zha.helpers.get_zha_gateway(hass)
     except (ValueError, KeyError):
         _LOGGER.debug("%s: ZHA gateway not ready; will retry", DOMAIN)
         return 1  # pending: ZHA still coming up
@@ -160,7 +165,9 @@ async def _async_rebind(hass: HomeAssistant, *, force: bool = False) -> int:
 
         # (A) ensure group 0x2760 exists with the coordinator as a member (idempotent).
         if not group_ensured:
-            member = GroupMemberReference(ieee=coordinator.ieee, endpoint_id=coord_ep)
+            member = zha.group.GroupMemberReference(
+                ieee=coordinator.ieee, endpoint_id=coord_ep
+            )
             group = gateway.get_group(GROUP_ID)
             try:
                 if group is None:
@@ -181,7 +188,9 @@ async def _async_rebind(hass: HomeAssistant, *, force: bool = False) -> int:
 
         # (B) group-bind the knob's ep1 output clusters to the group.
         bindings = [
-            ClusterBinding(name=name, type="out", id=cid, endpoint_id=KNOB_ENDPOINT)
+            zha.websocket_api.ClusterBinding(
+                name=name, type="out", id=cid, endpoint_id=KNOB_ENDPOINT
+            )
             for name, cid in BIND_CLUSTERS
         ]
         try:

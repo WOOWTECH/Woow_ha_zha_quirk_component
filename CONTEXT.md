@@ -190,3 +190,26 @@ _Avoid_: transport, encoding, DP mapping
 An endpoint a device advertises that drives no physical hardware. Removed by the quirk so it does
 not produce a dead entity.
 _Avoid_: ghost endpoint, unused endpoint
+
+### VRV air conditioning
+
+**VRV-To-Zigbee-Controller**:
+A Zigbee device that joins the network once and represents every Indoor Unit of the VRV system wired
+to it. It is controlled over Zigbee; it does not control other Zigbee devices.
+_Avoid_: gateway, 網關 (the manual's own word, but it collides with the Tuya gateway), 轉換器, converter
+
+**Indoor Unit** (內機):
+One indoor machine of a VRV system, shown in Home Assistant as one climate card. It is not a Zigbee
+device: it is reachable only through its VRV-To-Zigbee-Controller.
+_Avoid_: IDU, 室內機, sub-device, Gang
+
+**Indoor Unit Address** (內機地址):
+The `AA-BB` position of an Indoor Unit, for example 1-1 or 1-8: AA is the refrigerant system, BB the
+unit within it.
+_Avoid_: 內機編號, unit id, endpoint
+
+**Fault Code** (故障碼):
+The raw code an Indoor Unit reports while it is faulted, for example 5E. It is shown untranslated,
+because its meaning depends on the air-conditioner brand. A faulted Indoor Unit is still reachable;
+only one that has lost communication is unavailable.
+_Avoid_: error, offline

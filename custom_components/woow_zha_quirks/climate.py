@@ -335,6 +335,14 @@ async def async_setup_entry(
     # exists cannot poll itself.
     entry.async_on_unload(async_track_time_interval(hass, _discover, WATCHDOG_INTERVAL))
 
+    # The VRV Indoor Units have nothing to wrap; see vrv_entities.py and ADR 0009. Imported
+    # here because the standalone tests load this file without the package.
+    from .vrv_entities import VrvClimate
+
+    entry.runtime_data.async_add_platform(
+        lambda unit: async_add_entities([VrvClimate(unit)])
+    )
+
 
 def _object_id(device_name: str) -> str:
     """Object id for the climate: device name minus the internal "N-" index prefix.

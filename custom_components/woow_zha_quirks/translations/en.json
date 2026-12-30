@@ -22,5 +22,22 @@
         }
       }
     }
+  },
+  "device": {
+    "indoor_unit": {
+      "name": "Indoor unit {address}"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "vrv_fault": {
+        "name": "Fault"
+      }
+    },
+    "sensor": {
+      "vrv_fault_code": {
+        "name": "Fault code"
+      }
+    }
   }
 }

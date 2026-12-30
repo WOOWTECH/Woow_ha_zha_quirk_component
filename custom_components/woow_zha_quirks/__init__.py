@@ -202,7 +202,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: ConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    """允許使用者刪除已消失的 VRV 內機；仍在回報的內機不可刪（刪了也會自動加回）。"""
+    """允許使用者刪除任何 VRV 內機；實際仍存在的內機會在下次回報時自動加回。"""
     return entry.runtime_data.async_remove_device(device_entry)
 
 

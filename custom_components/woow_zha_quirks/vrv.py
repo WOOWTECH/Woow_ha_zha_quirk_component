@@ -211,22 +211,24 @@ class VrvController:
         self.units: dict[Address, IndoorUnit] = {}
         self.reachable = False
         self.last_report = float("-inf")  # loop time, any unit
-        self._cluster: Any = None
+        self._sync_due = False  # every unit's status is still to be asked for
+        self._cluster: Any = None  # the one we listen to
+        self._last_cluster: Any = None  # kept after `detach`, for `forget`
         self._send_lock = asyncio.Lock()
 
     @callback
-    def attach(self, cluster: Any) -> bool:
-        """Listen to this cluster object. False if we already do (ZHA reloads replace it)."""
+    def attach(self, cluster: Any) -> None:
+        """Listen to this cluster object, unless we already do (ZHA reloads replace it)."""
         if cluster is self._cluster:
-            return False
+            return
         self.detach()
-        self._cluster = cluster
+        self._cluster = self._last_cluster = cluster
         cluster.add_listener(self)
+        self._sync_due = True
         # Whatever was reported before we were listening.
         for address, datapoints in list(cluster.vrv_units.items()):
             if datapoints:
                 self._unit(address).handle_report(datapoints)
-        return True
 
     @callback
     def detach(self) -> None:
@@ -240,11 +242,12 @@ class VrvController:
         """Handle a status report; called by the quirk's cluster."""
         self.set_reachable(True)
         self.last_report = self.hub.hass.loop.time()
-        known = address in self.units
-        # A new unit starts from everything the cluster has collected, not just this frame.
-        self._unit(address).handle_report(
-            datapoints if known else self._cluster.vrv_units[address]
-        )
+        if address not in self.units:
+            # A new unit starts from everything the cluster has collected, not just this frame.
+            datapoints = self._cluster.vrv_units[address]
+            if not datapoints.keys() >= _INT_DPS | {DP_FAULT}:
+                self._sync_due = True  # deleted and back: a change report holds only the change
+        self._unit(address).handle_report(datapoints)
 
     @callback
     def _unit(self, address: Address) -> IndoorUnit:
@@ -259,10 +262,20 @@ class VrvController:
         self._unit(address)
 
     @callback
+    def forget(self, address: Address) -> None:
+        """Drop a unit, and what the cluster remembers of it: `attach` would bring it back."""
+        if (unit := self.units.pop(address, None)) is not None:
+            unit.cancel_release()
+        if self._last_cluster is not None:
+            self._last_cluster.vrv_units.pop(address, None)
+
+    @callback
     def set_reachable(self, reachable: bool) -> None:
         """Update reachability and pass it on to the units."""
         if reachable != self.reachable:
             self.reachable = reachable
+            if reachable:
+                self._sync_due = True  # whatever the units did meanwhile went unheard
             _LOGGER.debug("%s: reachable=%s", self.ieee, reachable)
             for unit in self.units.values():
                 unit.notify()
@@ -294,9 +307,8 @@ class VrvController:
             # Any frame refreshes last_seen, so this also covers a report arriving meanwhile.
             limit = OFFLINE_AFTER_SECONDS if self.reachable else PROBE_AFTER_SECONDS
             reachable = self._silence(zigpy_device) <= limit
-        was_reachable = self.reachable
         self.set_reachable(reachable)
-        if reachable and not was_reachable:
+        if reachable and self._sync_due:
             await self.async_sync()
 
     @staticmethod
@@ -305,12 +317,15 @@ class VrvController:
         return float("inf") if last_seen is None else time.time() - last_seen
 
     async def async_sync(self) -> None:
-        """Ask for a full round of reports. Best effort."""
+        """Ask for a full round of reports. If that fails, the next check tries again."""
         if self._cluster is None:
             return
+        # Cleared first: what makes it due again while we are sending must not be lost.
+        self._sync_due = False
         try:
             await self._cluster.sync(expect_reply=False)
         except Exception as exc:  # noqa: BLE001
+            self._sync_due = True
             _LOGGER.debug("%s: sync request failed: %r", self.ieee, exc)
 
 
@@ -383,16 +398,16 @@ class VrvHub:
 
     @callback
     def async_remove_device(self, device: dr.DeviceEntry) -> bool:
-        """The user deletes an Indoor Unit. Refused while it is alive: it would come back."""
+        """The user deletes an Indoor Unit.
+
+        Never refused: a unit that was taken out cannot be told from one that is merely quiet.
+        One that still exists comes back with its next report.
+        """
         if (parsed := _parse_identifier(device)) is None:
             return False
         ieee, address = parsed
-        controller = self.controllers.get(ieee)
-        unit = controller.units.get(address) if controller else None
-        if unit is not None:
-            if unit.available:
-                return False
-            self._forget(controller, address)
+        if controller := self.controllers.get(ieee):
+            controller.forget(address)
         return True
 
     @callback
@@ -400,11 +415,6 @@ class VrvHub:
         if ieee not in self.controllers:
             self.controllers[ieee] = VrvController(self, ieee)
         return self.controllers[ieee]
-
-    @staticmethod
-    def _forget(controller: VrvController, address: Address) -> None:
-        if (unit := controller.units.pop(address, None)) is not None:
-            unit.cancel_release()
 
     @callback
     def _remove_orphans(self) -> None:
@@ -423,7 +433,7 @@ class VrvHub:
             if controller := self.controllers.get(ieee):
                 controller.detach()
                 controller.reachable = False
-                self._forget(controller, address)
+                controller.forget(address)
             _LOGGER.info("VRV controller %s was deleted; removing its unit %s", ieee, address)
             dev_reg.async_remove_device(device.id)
 
@@ -443,8 +453,7 @@ class VrvHub:
                     continue  # our quirk is not applied (yet)
                 present.add(ieee)
                 controller = self._controller(ieee)
-                if controller.attach(cluster) and controller.reachable:
-                    await controller.async_sync()
+                controller.attach(cluster)
                 await controller.async_check(zha_device.device)
             for ieee, controller in self.controllers.items():
                 if ieee not in present:

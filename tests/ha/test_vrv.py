@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,8 +18,10 @@ import pytest
 import zigpy.types as t
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -85,6 +88,10 @@ class Radio:
         frames = [f.split(" ") for f in self.sent]
         return [" ".join(f[5:]) for f in frames if int(f[2], 16) == command]
 
+    def syncs(self) -> int:
+        """How often every unit was asked for its status (0x03)."""
+        return sum(f.split(" ")[2] == "03" for f in self.sent)
+
 
 @pytest.fixture
 def radio() -> Radio:
@@ -127,6 +134,16 @@ async def settle(hass: HomeAssistant) -> None:
         await hass.async_block_till_done()
 
 
+@asynccontextmanager
+async def silence(hass: HomeAssistant, radio: Radio):
+    """The controller has been silent for so long that it is given up."""
+    radio.device.last_seen = time.time() - vrv.OFFLINE_AFTER_SECONDS - 1
+    basic = radio.device.endpoints[1].basic
+    with patch.object(basic, "read_attributes", AsyncMock(side_effect=TimeoutError)):
+        await tick(hass, 61)
+        yield
+
+
 def vrv_entry_tasks(hass: HomeAssistant) -> set[asyncio.Task]:
     return {
         t for e in hass.config_entries.async_entries(DOMAIN) for t in e._background_tasks
@@ -144,6 +161,10 @@ def entity_id(hass: HomeAssistant, domain: str, unit: str, key: str) -> str | No
 
 def climate(hass: HomeAssistant, unit: str = "1-2"):
     return hass.states.get(entity_id(hass, "climate", unit, "climate"))
+
+
+def unit_device(hass: HomeAssistant, unit: str = "1-2") -> dr.DeviceEntry | None:
+    return dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"{IEEE}_{unit}")})
 
 
 async def call(hass: HomeAssistant, service: str, **data) -> None:
@@ -171,6 +192,29 @@ async def test_pairing_casts_the_spell_as_one_request(radio: Radio) -> None:
     with patch.object(radio.device.endpoints[1].basic, "read_attributes_raw", read):
         await radio.device.apply_custom_configuration()
     read.assert_awaited_once_with([4, 0, 1, 5, 7, 0xFFFE])
+
+
+async def test_reconfigure_asks_for_the_status_of_every_unit_after_the_spell(
+    radio: Radio,
+) -> None:
+    syncs_before_spell = []
+
+    async def spell(*_args) -> None:
+        syncs_before_spell.append(radio.syncs())
+
+    with patch.object(radio.device.endpoints[1].basic, "read_attributes_raw", spell):
+        await radio.device.apply_custom_configuration()
+    assert syncs_before_spell == [0]
+    assert radio.syncs() == 1
+
+
+async def test_reconfigure_succeeds_even_if_the_status_request_fails(radio: Radio) -> None:
+    radio.error = TimeoutError()
+    with patch.object(
+        radio.device.endpoints[1].basic, "read_attributes_raw", AsyncMock()
+    ) as spell:
+        await radio.device.apply_custom_configuration()
+    spell.assert_awaited_once()
 
 
 async def test_an_announcement_is_accepted_as_the_gateway_does(
@@ -441,24 +485,145 @@ async def test_deleting_the_controller_removes_its_units(
     assert entity_id(hass, "climate", "1-2", "climate") is None
 
 
-async def test_only_a_missing_unit_can_be_deleted_and_it_comes_back(
-    hass: HomeAssistant, entry, unit, radio: Radio
+@pytest.fixture
+def delete_unit(hass: HomeAssistant, entry, hass_ws_client):
+    """Delete 1-2 the way the Delete button on its device page does."""
+
+    async def _delete() -> None:
+        assert await async_setup_component(hass, "config", {})
+        client = await hass_ws_client(hass)
+        await client.send_json_auto_id(
+            {
+                "type": "config/device_registry/remove_config_entry",
+                "config_entry_id": entry.entry_id,
+                "device_id": unit_device(hass).id,
+            }
+        )
+        response = await client.receive_json()
+        assert response["success"], response
+        await settle(hass)
+        assert unit_device(hass) is None
+        assert entity_id(hass, "climate", "1-2", "climate") is None
+
+    return _delete
+
+
+async def test_a_deleted_unit_that_still_reports_comes_back_as_it_was(
+    hass: HomeAssistant, unit, radio: Radio, delete_unit
 ) -> None:
-    from custom_components.woow_zha_quirks import async_remove_config_entry_device
+    """Deleted by mistake while available: the user's own settings are not lost."""
+    area = ar.async_get(hass).async_create("Bedroom")
+    dr.async_get(hass).async_update_device(
+        unit_device(hass).id, area_id=area.id, name_by_user="My AC"
+    )
+    er.async_get(hass).async_update_entity(
+        entity_id(hass, "climate", "1-2", "climate"), new_entity_id="climate.my_ac"
+    )
+    assert climate(hass).state == "off"
+    await delete_unit()
 
-    registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(DOMAIN, f"{IEEE}_1-2")})
-    assert not await async_remove_config_entry_device(hass, entry, device)
-
-    entry.zha_devices.return_value = []
-    await tick(hass, 61)
-    assert await async_remove_config_entry_device(hass, entry, device)
-    registry.async_remove_device(device.id)
+    radio.receive(REPORT_1_2_ALL)
     await settle(hass)
-    assert entity_id(hass, "climate", "1-2", "climate") is None
+    assert hass.states.get("climate.my_ac").state == "off"
+    assert unit_device(hass).area_id == area.id
+    assert unit_device(hass).name_by_user == "My AC"
 
-    entry.zha_devices.return_value = [radio.zha_device]
-    await tick(hass, 122)
+
+async def test_a_deleted_unit_returns_after_a_reload_only_if_it_reports(
+    hass: HomeAssistant, entry, unit, radio: Radio, delete_unit
+) -> None:
+    await delete_unit()
+    radio.sent.clear()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    assert radio.syncs() == 1
+    assert unit_device(hass) is None
+
     radio.receive(REPORT_1_2_ALL)
     await settle(hass)
     assert climate(hass).state == "off"
+
+
+async def test_a_unit_deleted_while_the_controller_is_gone_stays_deleted(
+    hass: HomeAssistant, entry, unit, radio: Radio, delete_unit
+) -> None:
+    entry.zha_devices.return_value = []
+    await tick(hass, 61)
+    assert climate(hass).state == "unavailable"
+    await delete_unit()
+
+    entry.zha_devices.return_value = [radio.zha_device]
+    await tick(hass, 122)
+    assert unit_device(hass) is None
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    assert unit_device(hass) is None
+
+
+async def test_a_unit_deleted_while_the_controller_is_silent_stays_deleted(
+    hass: HomeAssistant, entry, unit, radio: Radio, delete_unit
+) -> None:
+    async with silence(hass, radio):
+        assert climate(hass).state == "unavailable"
+        await delete_unit()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await settle(hass)
+        assert unit_device(hass) is None
+
+
+# ── asking for the status of every unit (0x03) ────────────────────────
+
+
+async def test_a_failed_status_request_is_repeated_until_it_is_sent(
+    hass: HomeAssistant, unit, radio: Radio
+) -> None:
+    async with silence(hass, radio):
+        pass
+    radio.device.last_seen = time.time()
+    radio.error = TimeoutError()
+    await tick(hass, 122)
+    assert radio.syncs() == 0
+
+    radio.error = None
+    await tick(hass, 183)
+    assert radio.syncs() == 1
+    await tick(hass, 244)
+    assert radio.syncs() == 1
+
+
+async def test_status_is_asked_for_even_if_a_unit_reports_first_after_an_outage(
+    hass: HomeAssistant, unit, radio: Radio
+) -> None:
+    """1-3 speaking up says nothing about 1-2, whose card is from before the outage."""
+    async with silence(hass, radio):
+        pass
+    radio.receive(REPORT_1_2_ALL.replace("01 01 02", "01 01 03", 1))
+    await settle(hass)
+    assert climate(hass, "1-3").state == "off"
+    await tick(hass, 122)
+    assert radio.syncs() == 1
+
+
+async def test_status_is_asked_for_again_after_a_zha_reload_even_if_it_fails_once(
+    hass: HomeAssistant, entry, unit
+) -> None:
+    replacement = Radio()
+    replacement.error = TimeoutError()
+    entry.zha_devices.return_value = [replacement.zha_device]
+    await tick(hass, 61)
+    replacement.error = None
+    await tick(hass, 122)
+    await tick(hass, 183)
+    assert replacement.syncs() == 1
+
+
+async def test_a_unit_that_comes_back_with_a_partial_report_is_completed(
+    hass: HomeAssistant, unit, radio: Radio, delete_unit
+) -> None:
+    """Someone pressed its remote: that report holds the power only, not the setpoint."""
+    await delete_unit()
+    radio.receive(report_1_2("65 01 00 01 01"))
+    await settle(hass)
+    assert climate(hass).attributes["temperature"] is None
+    await tick(hass, 61)
+    assert radio.syncs() == 1

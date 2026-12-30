@@ -131,7 +131,17 @@ class VrvTunnelCluster(CustomCluster):
 
 
 class VrvControllerDevice(CustomDeviceV2, BaseEnchantedDevice):
-    """Casts the Tuya Spell on join and on Reconfigure, as one unsplit request."""
+    """On join and on Reconfigure: the Tuya Spell as one unsplit request, then a status request."""
+
+    async def apply_custom_configuration(self, *args: Any, **kwargs: Any) -> None:
+        """After the spell, have every unit report. That also brings back a deleted one."""
+        await super().apply_custom_configuration(*args, **kwargs)
+        try:
+            await self.endpoints[1].in_clusters[VrvTunnelCluster.cluster_id].sync(
+                expect_reply=False
+            )
+        except Exception as exc:  # noqa: BLE001 - a bonus: Reconfigure must not fail over it
+            self.debug("VRV: status request failed: %r", exc)
 
     async def spell_attribute_reads(self) -> None:
         """See EnchantedDeviceV2 in ts0002_switch_TZ3000_denobasq.py for why it is raw."""

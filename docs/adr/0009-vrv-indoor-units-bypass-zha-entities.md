@@ -44,6 +44,10 @@ Behaviour that is a decision, not an accident:
   started.** One unit dropping off the VRV line is not detected: how the controller reports it has
   not been captured, and a guess would mark working units as dead.
 - **A faulted unit stays available.** Fault is not loss of communication.
+- **The user can delete any unit, also an available one.** A unit that was taken out cannot be told
+  from one that is merely quiet, so refusing would leave it there for good. Deleting also clears what
+  the quirk's cluster remembers of the unit. One that still exists comes back with its next report,
+  and Home Assistant gives it its old name, area and entity IDs.
 - **Units are never deleted for being silent**, only by the user, or when the controller is deleted
   from ZHA. The test for that is ZHA's device registry entry, which survives ZHA being unloaded and
   the controller being off.
@@ -54,11 +58,16 @@ Behaviour that is a decision, not an accident:
 - `vrv.py` holds a zigpy cluster object, which ZHA replaces on every reload. It looks again every
   60 s and on device registry changes.
 - After a Home Assistant restart units are unavailable until they report. The hub sends `0x03`, and the
-  controller answers with every unit's full state, about 2.5 s per unit (verified live).
+  controller answers with every unit's full state, about 2.5 s per unit (verified live). The request
+  is due whenever the controller becomes reachable or its cluster object is new, also when a unit's
+  report arrives first, and is repeated at the 60 s check until it has been sent. Reconfigure sends it
+  as well.
 - ZHA's own availability is not used: it waits two hours. The controller is probed after 5 minutes of
   silence and given up after 10.
 
 ## Open until tested on real hardware
 
 - Datapoint 102 is shown as room temperature. On the simulator it never changed from 23.
+- Whether the controller goes on reporting a unit that was taken out. If it does, a deleted unit comes
+  back.
 - Everything here comes from one controller and its simulator. Formal support needs a real Indoor Unit.

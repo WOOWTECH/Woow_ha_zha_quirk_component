@@ -47,6 +47,7 @@ DP_FAULT: Final = 106
 
 _WRITE_TYPE = {DP_POWER: (1, 1), DP_SETPOINT: (2, 4), DP_FAN: (4, 1), DP_MODE: (4, 1)}
 _INT_DPS = {DP_POWER, DP_ROOM_TEMPERATURE, DP_SETPOINT, DP_FAN, DP_MODE}
+_FULL_STATUS_DPS = _INT_DPS | {DP_FAULT}
 
 # The controller has ONE report queue for all its units, sends one report every 0.5 s, and sends
 # each of them twice. After a burst it goes on reporting old values, even going backwards: ~4 s
@@ -99,6 +100,7 @@ class IndoorUnit:
         self._generation: dict[int, int] = {}
         self._release: CALLBACK_TYPE | None = None
         self._last_command = 0.0
+        self._deleted = False
         self._listeners: set[Callable[[], None]] = set()
 
     @property
@@ -155,7 +157,10 @@ class IndoorUnit:
         try:
             for dp, value in settings:
                 await self.controller.async_send(
-                    self, dp, value, lambda dp=dp: self._generation[dp] == mine[dp]
+                    self,
+                    dp,
+                    value,
+                    lambda dp=dp: not self._deleted and self._generation[dp] == mine[dp],
                 )
         except Exception as exc:
             # Do not go on showing something the unit was never told.
@@ -171,6 +176,8 @@ class IndoorUnit:
     @callback
     def _arm_release(self) -> None:
         """(Re)start the hold: it covers every held value and counts from the last command."""
+        if self._deleted:
+            return
         self._last_command = self.controller.hub.hass.loop.time()
         self._release_in(HOLD_SECONDS)
 
@@ -201,6 +208,12 @@ class IndoorUnit:
             self._release()
             self._release = None
 
+    @callback
+    def delete(self) -> None:
+        """Nothing is sent or held any more, not even by a command already under way."""
+        self._deleted = True
+        self.cancel_release()
+
 
 class VrvController:
     """One VRV-To-Zigbee-Controller; also the zigpy listener on its tunnel cluster."""
@@ -214,6 +227,7 @@ class VrvController:
         self._sync_due = False  # every unit's status is still to be asked for
         self._cluster: Any = None  # the one we listen to
         self._last_cluster: Any = None  # kept after `detach`, for `forget`
+        self._forgotten: set[Address] = set()  # while not listening to any cluster
         self._send_lock = asyncio.Lock()
 
     @callback
@@ -225,6 +239,9 @@ class VrvController:
         self._cluster = self._last_cluster = cluster
         cluster.add_listener(self)
         self._sync_due = True
+        for address in self._forgotten:
+            cluster.vrv_units.pop(address, None)
+        self._forgotten.clear()
         # Whatever was reported before we were listening.
         for address, datapoints in list(cluster.vrv_units.items()):
             if datapoints:
@@ -245,7 +262,7 @@ class VrvController:
         if address not in self.units:
             # A new unit starts from everything the cluster has collected, not just this frame.
             datapoints = self._cluster.vrv_units[address]
-            if not datapoints.keys() >= _INT_DPS | {DP_FAULT}:
+            if not datapoints.keys() >= _FULL_STATUS_DPS:
                 self._sync_due = True  # deleted and back: a change report holds only the change
         self._unit(address).handle_report(datapoints)
 
@@ -265,9 +282,11 @@ class VrvController:
     def forget(self, address: Address) -> None:
         """Drop a unit, and what the cluster remembers of it: `attach` would bring it back."""
         if (unit := self.units.pop(address, None)) is not None:
-            unit.cancel_release()
+            unit.delete()
         if self._last_cluster is not None:
             self._last_cluster.vrv_units.pop(address, None)
+        if self._cluster is None:
+            self._forgotten.add(address)  # the next cluster may know it as well
 
     @callback
     def set_reachable(self, reachable: bool) -> None:

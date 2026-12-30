@@ -60,8 +60,8 @@ Behaviour that is a decision, not an accident:
 - After a Home Assistant restart units are unavailable until they report. The hub sends `0x03`, and the
   controller answers with every unit's full state, about 2.5 s per unit (verified live). The request
   is due whenever the controller becomes reachable or its cluster object is new, also when a unit's
-  report arrives first, and is repeated at the 60 s check until it has been sent. Reconfigure sends it
-  as well.
+  report arrives first, and when a unit appears with only part of its state. It is repeated at the
+  60 s check until it has been sent. Reconfigure sends it as well.
 - ZHA's own availability is not used: it waits two hours. The controller is probed after 5 minutes of
   silence and given up after 10.
 

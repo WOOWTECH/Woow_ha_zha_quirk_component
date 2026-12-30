@@ -627,3 +627,30 @@ async def test_a_unit_that_comes_back_with_a_partial_report_is_completed(
     assert climate(hass).attributes["temperature"] is None
     await tick(hass, 61)
     assert radio.syncs() == 1
+
+
+async def test_a_unit_deleted_before_the_controller_is_found_stays_deleted(
+    hass: HomeAssistant, entry, unit, radio: Radio, delete_unit
+) -> None:
+    """Restored from the registry, deleted, and only then does ZHA offer the controller."""
+    entry.zha_devices.return_value = []
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+    await delete_unit()
+
+    entry.zha_devices.return_value = [radio.zha_device]
+    await tick(hass, 61)
+    assert unit_device(hass) is None
+    assert radio.syncs() == 1  # so it returns if it does exist
+
+
+async def test_deleting_a_unit_drops_the_command_still_waiting_to_be_sent(
+    hass: HomeAssistant, unit, radio: Radio, delete_unit
+) -> None:
+    """Its answer would bring the unit straight back."""
+    command = hass.async_create_task(call(hass, "set_temperature", temperature=24))
+    while climate(hass).attributes["temperature"] != 24:
+        await asyncio.sleep(0)
+    await delete_unit()
+    await command
+    assert radio.payloads(0x35) == []

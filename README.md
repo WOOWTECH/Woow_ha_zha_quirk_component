@@ -383,9 +383,10 @@ the Indoor Unit Address; the frame format is documented at the top of the quirk 
   Indoor Unit that loses its connection to the VRV line is **not** detected yet.
 - A unit that no longer exists keeps its card until you delete it: open its device page and choose
   **Delete**. Deleting the controller from ZHA removes its units too.
-- **Deleted a unit by mistake?** Reload the WOOW ZHA Quirks integration, or press **Reconfigure** on the
-  controller in ZHA. Both ask every unit to report, and the unit comes back when it does (about 20
-  seconds for eight units), with its name, area and entity IDs. Pairing again is not needed.
+- **Deleted a unit by mistake?** Reload the WOOW ZHA Quirks integration. It asks every unit to report,
+  and the unit comes back when it does (within about 35 seconds for eight units), with its name, area
+  and entity IDs. **Reconfigure** on the controller in ZHA works too, but can take about a minute
+  longer. Pairing again is not needed.
 - Fresh-air and floor-heating equipment on the controller's RS485 port is not supported.
 
 ---

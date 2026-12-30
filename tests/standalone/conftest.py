@@ -10,7 +10,10 @@ under test lives in them -- _recompute(), _state(), _raw() and available are ent
 own code, and they only ever touch hass.states.get() and the DeviceSpec dataclass.
 
 climate.py is loaded straight from its path so that custom_components/woow_zha_quirks/
-__init__.py (which pulls in the whole integration) never runs.
+__init__.py (which pulls in the whole integration) never runs. It is loaded as a module of
+a stand-in package whose only other module is a stub vrv_entities: climate.py imports
+VrvClimate at the top, and the VRV entities (tested in tests/ha/test_vrv.py) would drag in
+vrv.py and more of Home Assistant than these stubs cover.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ import pytest
 # tests/standalone/conftest.py -> repo root is three levels up.
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CLIMATE_PY = REPO_ROOT / "custom_components" / "woow_zha_quirks" / "climate.py"
+# The stand-in package climate.py is loaded into; see the module docstring.
+PACKAGE = "woow_climate_under_test"
 
 
 def _module(name: str, **attrs) -> types.ModuleType:
@@ -150,7 +155,11 @@ def _install_stubs() -> None:
 def climate_module():
     """The real climate.py, loaded against the stubs above."""
     _install_stubs()
-    spec = importlib.util.spec_from_file_location("woow_climate_under_test", CLIMATE_PY)
+    # An empty __path__ makes it a package nothing can be found in, so the only sibling
+    # climate.py can import is the stub registered here.
+    _module(PACKAGE, __path__=[])
+    _module(f"{PACKAGE}.vrv_entities", VrvClimate=type("VrvClimate", (), {}))
+    spec = importlib.util.spec_from_file_location(f"{PACKAGE}.climate", CLIMATE_PY)
     module = importlib.util.module_from_spec(spec)
     # Register before executing: climate.py uses `from __future__ import annotations`, so
     # @dataclass resolves its field types by looking the module up in sys.modules.

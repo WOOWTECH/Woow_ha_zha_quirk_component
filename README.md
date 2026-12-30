@@ -24,8 +24,8 @@
   <img src="https://img.shields.io/badge/Python-3.12+-yellow?logo=python" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/HACS-Compatible-green?logo=homeassistantcommunitystore" alt="HACS Compatible" />
   <img src="https://img.shields.io/badge/License-MIT-red" alt="MIT License" />
-  <img src="https://img.shields.io/badge/Quirks-35%20files-blue" alt="35 Quirk Files" />
-  <img src="https://img.shields.io/badge/Devices-46%20signatures-brightgreen" alt="46 Device Signatures" />
+  <img src="https://img.shields.io/badge/Quirks-37%20files-blue" alt="37 Quirk Files" />
+  <img src="https://img.shields.io/badge/Devices-48%20signatures-brightgreen" alt="48 Device Signatures" />
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@
 
 > The **Quirk File** column shows the file under `quirks/`, named `{model}_{type}_{manuf-suffix}.py`
 > (Simon-brand devices use a `simon_{model/series}_{type}.py` variant). One file may register several
-> `(manufacturer, model)` signatures. 35 files register 46 signatures in total.
+> `(manufacturer, model)` signatures. 37 files register 48 signatures in total.
 
 | # | Device | Model | Manufacturer ID | Quirk File | HA Platform | Key Features |
 |---|--------|-------|-----------------|------------|-------------|--------------|
@@ -85,6 +85,7 @@
 | 39 | Simon 241E8016TY | TS0052 2-Gang Dimmer | `_TZ3002_cqpubrcz` | `ts0052_dimmer_TZ3002_cqpubrcz.py` | `light` ×2 + `select` + `number` ×4 | Standard-ZCL 2-gang dimmer (both endpoints are real gangs, no Tuya `0xEF00`); on/off + brightness per gang + indicator LED mode (OnOff 0x8001). **Built to the `app_version` 132 standard** — this SKU ships in two firmware revisions that are identical in every identity field except Basic `app_version`, so `QuirkBuilder` cannot tell them apart and one registration has to serve both ([ADR 0003](docs/adr/0003-firmware-divergence-within-one-quirk-registration.md)). **Min/max brightness** are four writable `%` `number`s (one pair per gang) on standard MinLevel/MaxLevel (0x0002/0x0003): on **fw 132** the writes succeed and the firmware enforces the window on HA commands *and* on the physical wall button (sniffer- and hardware-proven, 16/16 writes SUCCESS); on **fw 129** the device answers `READ_ONLY` (0x88) to everyone including the Tuya gateway itself (27/27), and the entity surfaces that as a visible error rather than failing silently. Neither revision has a writable Tuya min/max attr or an `0xEF00` DP (unlike the TS110D sibling). The quirk refuses `min > max` itself, because the device stores an inverted window without complaint. **Indicator mode** is written as `uint8` (0x20) — fw 132 rejects the upstream `enum8` with `INVALID_DATA_TYPE`; this fixes fw 132 and knowingly breaks the same control on fw 129, which wants `enum8`. No single type serves both. **Upgrading from 1.3.0:** the two brightness limits per gang were `sensor`s and are `number`s in 1.3.1 — same unique_id, different platform, so the old `sensor.<dimmer>_{min,max}_brightness_{1,2}` rows linger in the entity registry as permanently unavailable alongside the new `number.*` ones. Delete the stale `sensor.*` rows (Settings → Devices & Services → Entities) and repoint any dashboard card or automation at the `number.*` ids. **Power-on behaviour/level removed** (StartUpOnOff 0x4003 / StartUpCurrentLevel 0x4000 are ACKed+stored but never applied at power-up, and the app has no power-on setting for this SKU — dead controls). Transition-time/on-level/move-rate + duplicate Tuya power-on/child-lock + per-endpoint firmware/OTA suppressed |
 | 40 | WOOW WO_50802_8 (永恆3路模組) | TS0003 3-Gang Wiring Module | `_TZ3000_e5iaacsp` | `ts0003_switch_TZ3000_e5iaacsp.py` | `switch` ×3 + `select` | Light→Switch on all three gangs; **Tuya Spell sent as one unsplit request** so the gangs stay independent (zha-quirks before 2.2.2 splits it, and one command then switches all three relays); global Power On State select; Switch Type and Indicator Mode intentionally omitted; firmware/OTA suppressed |
 | 41 | WOOW WO_50802_5 (2 迴路開關模組) | TS0601 2-Gang Wiring Module | `_TZE200_fwowfefu` | `ts0601_switch_TZE200_fwowfefu.py` | `switch` ×2 + `select` | Tuya MCU module; the state is queried after a power cycle and when Home Assistant starts, because the module does not report it by itself; Power On State select shared by both gangs; inching intentionally omitted; firmware/OTA suppressed |
+| 42 | Maisi ProAir X10 (迈斯) | VRV-To-Zigbee-Controller, 1 controller for many Indoor Units — **test release, simulator only** | `_TZE208_7aovt83n` | `ts0603_vrv_TZE208_7aovt83n.py` | `climate` + `binary_sensor` + `sensor` per Indoor Unit | Every Indoor Unit becomes its own HA device, found automatically and named by its address (內機 1-1). Off / cool / heat / dry / fan only, fan auto / low / medium / high, 16-32 °C; fault and raw fault code. Entities are created by `vrv.py`, not by ZHA (ADR 0009) |
 
 ---
 
@@ -352,6 +353,41 @@ switches alike:
 > Switch Type must stay at Toggle: Momentary flips the relay twice per press and, with the slide
 > switch on 點動, chattered a relay for over a minute. Indicator Mode has nothing to control,
 > because the only LED is the pairing indicator.
+
+---
+
+### Maisi ProAir X10 VRV-To-Zigbee-Controller (`_TZE208_7aovt83n`, model `TS0603`)
+
+> **Test release.** Verified against the controller's built-in simulator only, not yet with a real
+> Indoor Unit or any particular air-conditioner brand.
+
+One controller stands in front of a whole VRV system. After pairing, each Indoor Unit appears as its
+own device under the controller. The datapoints below travel on `0xEF00` in frames that also carry
+the Indoor Unit Address; the frame format is documented at the top of the quirk file.
+
+| DP | Type | Entity | Values |
+|----|------|--------|--------|
+| 101 | bool | `climate` on/off | 0 off, 1 on |
+| 102 | value | `climate` current temperature | °C; not yet confirmed on a real unit |
+| 103 | value | `climate` target temperature | whole °C, 16-32 |
+| 104 | enum | `climate` fan mode | 0 auto, 1 high, 2 medium, 4 low |
+| 105 | enum | `climate` mode | 1 cool, 2 dry, 4 fan only, 8 heat |
+| 106 | string | Fault, Fault code | raw byte in hex, for example `5E`; `00` is no fault |
+| 108, 109 | raw | - | never seen to change, meaning unknown |
+
+- Choosing a mode on a unit that is off also switches it on.
+- After a command the card shows what you asked for until the controller has finished reporting: about
+  5 seconds for one unit, about 20 seconds after switching eight units at once. Then it shows what the
+  unit reports.
+- If the **controller** stops answering, its units become unavailable within about 10 minutes. A single
+  Indoor Unit that loses its connection to the VRV line is **not** detected yet.
+- A unit that no longer exists keeps its card until you delete it: open its device page and choose
+  **Delete**. Deleting the controller from ZHA removes its units too.
+- **Deleted a unit by mistake?** Reload the WOOW ZHA Quirks integration. It asks every unit to report,
+  and the unit comes back when it does (within about 35 seconds for eight units), with its name, area
+  and entity IDs. **Reconfigure** on the controller in ZHA works too, but can take about a minute
+  longer. Pairing again is not needed.
+- Fresh-air and floor-heating equipment on the controller's RS485 port is not supported.
 
 ---
 
@@ -1014,6 +1050,8 @@ Woow_ha_zha_quirk_component/
 │       ├── config_flow.py                                   # UI setup (single entry, no options)
 │       ├── repairs.py                                       # Repair flow migrating a 1.3.x YAML install
 │       ├── climate.py                                      # HA-core climate platform (SM0308F/SM0308C wrappers)
+│       ├── vrv.py                                          # VRV Indoor Units: discovery, state, reachability (TS0603)
+│       ├── vrv_entities.py                                 # Their climate / fault / fault code entities (+ binary_sensor.py, sensor.py)
 │       ├── scene_activate.py                               # Press-enablement hook: group+scene+bind (TS0034/TS0022 press → HA)
 │       ├── knob_rebind.py                                  # Auto group-bind + rebind_knob service (58E8017 knob)
 │       ├── relay_resync.py                                 # Relay state re-sync helper (21-TYZGTH1CH-D1RF)
@@ -1023,7 +1061,7 @@ Woow_ha_zha_quirk_component/
 │       ├── quirk_heal.py                                   # Boot-race safety net: one ZHA reload when a device came up unquirked
 │       ├── orphan_sweep.py                                 # Removes entity-registry rows orphaned by a quirk change / re-pair
 │       ├── brand/                                          # HACS brand images (icon.png, icon@2x.png, logo.png, logo@2x.png)
-│       └── quirks/                                         # 33 quirk files (44 (manufacturer, model) signatures)
+│       └── quirks/                                         # 37 quirk files (48 (manufacturer, model) signatures)
 │           ├── __init__.py
 │           ├── simon_58e8002_switch.py                     # Simon 2-58E8002 — 2-gang switch (_TZ2000_euqqstyrbiynph3m)
 │           ├── simon_58e8017_knob.py                       # Simon 4-58E8017 — TS0034 rotary CCT knob controller
@@ -1044,6 +1082,7 @@ Woow_ha_zha_quirk_component/
 │           ├── ts0052_dimmer_TZ3002_cqpubrcz.py            # Simon 241E8016TY — TS0052 2-gang dimmer (built to fw 132)
 │           ├── ts0502b_cct_TZ3000_yeygk4hw.py              # TS0502B CCT dimmable light
 │           ├── ts000f_temphum_ctrl_TZ3218_7fiyo3kv.py      # Tuya 21-TYZGTH1CH-D1RF — TS000F temp/humidity ctrl
+│           ├── ts0603_vrv_TZE208_7aovt83n.py               # Maisi ProAir X10 — TS0603 VRV-To-Zigbee-Controller
 │           ├── ts0601_cover_TZE200_eegnwoyw.py             # Tuya 20-BCM100DB — curtain track
 │           ├── ts0601_cover_TZE200_fzo2pocs.py             # Zemismart 18-ZM25TQ — roller shade motor
 │           ├── ts0601_cover_TZE200_rmymn92d.py             # Tuya 19-BCM500DS — curtain track

@@ -25,6 +25,7 @@ import sys
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
@@ -36,6 +37,7 @@ from .presence_defaults import async_setup_presence_defaults
 from .quirk_heal import async_setup_quirk_heal
 from .relay_resync import async_setup_relay_resync
 from .scene_activate import async_setup_scene_activate
+from .vrv import VrvHub
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -183,10 +185,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # devices, with a two-pass stability check. See orphan_sweep.py.
     await async_setup_orphan_sweep(hass, entry)
 
+    # VRV-To-Zigbee-Controller（TS0603）：一台 Zigbee 裝置代表多台內機。內機的裝置與實體由
+    # vrv.py 直接建立，不經 ZHA 實體。見 docs/adr/0009。
+    hub = VrvHub(hass, entry)
+    entry.runtime_data = hub
+    entry.async_on_unload(hub.async_stop)
+    hub.async_restore()
+
     # climate：為支援的 ZHA 裝置（SM0308F / 14-66E7109TY、SM0308C / 8-58E7101）建立單一
     # HA-core climate 實體，包裝既有的 switch/number/select 實體。
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    hub.async_start()
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """允許使用者刪除任何 VRV 內機；實際仍存在的內機會在下次回報時自動加回。"""
+    return entry.runtime_data.async_remove_device(device_entry)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

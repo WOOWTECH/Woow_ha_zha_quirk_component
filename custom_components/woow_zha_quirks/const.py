@@ -16,7 +16,7 @@ from typing import Final
 DOMAIN: Final = "woow_zha_quirks"
 
 # Platforms this integration forwards its config entry to.
-PLATFORMS: Final = ["climate"]
+PLATFORMS: Final = ["binary_sensor", "climate", "sensor"]
 
 # Repair-issue id for a leftover `woow_zha_quirks:` key in configuration.yaml.
 # Removable together with the YAML detection itself -- see the ADR's "When the YAML

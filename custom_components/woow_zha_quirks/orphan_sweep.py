@@ -67,6 +67,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_start
 
+from .zha_import import async_get_zha
+
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "woow_zha_quirks"
@@ -85,14 +87,19 @@ DATA_SWEEP_RUNNING = f"{DOMAIN}_sweep_running"  # bool: re-entry guard
 DATA_SWEEP_SEEN = f"{DOMAIN}_sweep_seen"        # set[str entity_id]: last pass's candidates
 
 
-def _get_gateway(hass: HomeAssistant):
-    """Return the ZHA gateway, or None if ZHA is absent / not ready. Never raises."""
+async def _get_gateway(hass: HomeAssistant):
+    """Return the ZHA gateway, or None if ZHA is absent / not ready. Never raises.
+
+    Never imports ZHA in the event loop: None until ZHA is loaded (see zha_import.py).
+    """
     try:
-        from homeassistant.components.zha.helpers import get_zha_gateway
+        zha = await async_get_zha(hass)
     except ImportError:
         return None  # ZHA not installed
+    if zha is None:
+        return None  # ZHA not loaded yet
     try:
-        return get_zha_gateway(hass)
+        return zha.helpers.get_zha_gateway(hass)
     except (ValueError, KeyError):
         return None  # ZHA still coming up
 
@@ -172,7 +179,7 @@ async def _async_sweep(hass: HomeAssistant) -> None:
     """Remove (or dry-run log) stable ZHA orphan entities on online devices."""
     if hass.data.get(DATA_SWEEP_RUNNING):
         return
-    gateway = _get_gateway(hass)
+    gateway = await _get_gateway(hass)
     if gateway is None:
         return
     hass.data[DATA_SWEEP_RUNNING] = True

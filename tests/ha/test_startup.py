@@ -105,7 +105,7 @@ async def test_heal_stops_if_another_heal_finished_while_it_waited(
     """The one-shot guard is re-read after the gateway wait, not only before it."""
     from custom_components.woow_zha_quirks import quirk_heal
 
-    def _gateway_after_the_other_heal_ran(_hass):
+    async def _gateway_after_the_other_heal_ran(_hass):
         _hass.data[quirk_heal.DATA_HEAL_DONE] = True
         return MagicMock()
 

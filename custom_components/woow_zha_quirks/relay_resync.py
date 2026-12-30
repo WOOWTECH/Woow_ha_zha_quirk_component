@@ -36,6 +36,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_start
 
+from .zha_import import async_get_zha
+
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "woow_zha_quirks"
@@ -59,11 +61,13 @@ async def _async_resync(hass: HomeAssistant) -> int:
     Safe to call repeatedly; a failed read (device briefly offline mid-power-cycle) is ignored.
     """
     try:
-        from homeassistant.components.zha.helpers import get_zha_gateway
+        zha = await async_get_zha(hass)
     except ImportError:
         return 0  # ZHA not installed
+    if zha is None:
+        return -1  # ZHA not loaded yet (never imported in the loop; see zha_import.py)
     try:
-        gateway = get_zha_gateway(hass)
+        gateway = zha.helpers.get_zha_gateway(hass)
     except (ValueError, KeyError):
         return -1  # ZHA still coming up — a later registry event / backstop will retry
 

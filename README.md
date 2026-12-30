@@ -84,6 +84,7 @@
 | 38 | WOOW WO_50801_5 | TS130F Dry-Contact Curtain Module (窗簾比例模組) | `_TZ3000_9hadsgq9` | `ts130f_cover_TZ3000_9hadsgq9.py` | `cover` + `select` + `number` | Standard-ZCL WindowCovering curtain switch (the Tuya `clkg` DPs are translated to ZCL 0x0102 by the gateway MCU, so ZHA builds the cover natively); `WoowTS130FCover` swaps `up_open`↔`down_close` (this firmware runs open/close inverted while position set/report stays correct); Motor Direction select (0xF002) + Calibration Time number (0xF003 is stored in **deciseconds** → `multiplier=0.1` shows real seconds 1-900 s, 0.1 s steps, decimals supported, writable at **any** cover position unlike the app); window-covering-type + firmware/OTA entities suppressed |
 | 39 | Simon 241E8016TY | TS0052 2-Gang Dimmer | `_TZ3002_cqpubrcz` | `ts0052_dimmer_TZ3002_cqpubrcz.py` | `light` ×2 + `select` + `number` ×4 | Standard-ZCL 2-gang dimmer (both endpoints are real gangs, no Tuya `0xEF00`); on/off + brightness per gang + indicator LED mode (OnOff 0x8001). **Built to the `app_version` 132 standard** — this SKU ships in two firmware revisions that are identical in every identity field except Basic `app_version`, so `QuirkBuilder` cannot tell them apart and one registration has to serve both ([ADR 0003](docs/adr/0003-firmware-divergence-within-one-quirk-registration.md)). **Min/max brightness** are four writable `%` `number`s (one pair per gang) on standard MinLevel/MaxLevel (0x0002/0x0003): on **fw 132** the writes succeed and the firmware enforces the window on HA commands *and* on the physical wall button (sniffer- and hardware-proven, 16/16 writes SUCCESS); on **fw 129** the device answers `READ_ONLY` (0x88) to everyone including the Tuya gateway itself (27/27), and the entity surfaces that as a visible error rather than failing silently. Neither revision has a writable Tuya min/max attr or an `0xEF00` DP (unlike the TS110D sibling). The quirk refuses `min > max` itself, because the device stores an inverted window without complaint. **Indicator mode** is written as `uint8` (0x20) — fw 132 rejects the upstream `enum8` with `INVALID_DATA_TYPE`; this fixes fw 132 and knowingly breaks the same control on fw 129, which wants `enum8`. No single type serves both. **Upgrading from 1.3.0:** the two brightness limits per gang were `sensor`s and are `number`s in 1.3.1 — same unique_id, different platform, so the old `sensor.<dimmer>_{min,max}_brightness_{1,2}` rows linger in the entity registry as permanently unavailable alongside the new `number.*` ones. Delete the stale `sensor.*` rows (Settings → Devices & Services → Entities) and repoint any dashboard card or automation at the `number.*` ids. **Power-on behaviour/level removed** (StartUpOnOff 0x4003 / StartUpCurrentLevel 0x4000 are ACKed+stored but never applied at power-up, and the app has no power-on setting for this SKU — dead controls). Transition-time/on-level/move-rate + duplicate Tuya power-on/child-lock + per-endpoint firmware/OTA suppressed |
 | 40 | WOOW WO_50802_8 (永恆3路模組) | TS0003 3-Gang Wiring Module | `_TZ3000_e5iaacsp` | `ts0003_switch_TZ3000_e5iaacsp.py` | `switch` ×3 + `select` | Light→Switch on all three gangs; **Tuya Spell sent as one unsplit request** so the gangs stay independent (zha-quirks before 2.2.2 splits it, and one command then switches all three relays); global Power On State select; Switch Type and Indicator Mode intentionally omitted; firmware/OTA suppressed |
+| 41 | WOOW WO_50802_5 (2 迴路開關模組) | TS0601 2-Gang Wiring Module | `_TZE200_fwowfefu` | `ts0601_switch_TZE200_fwowfefu.py` | `switch` ×2 + `select` | Tuya MCU module; the state is queried after a power cycle and when Home Assistant starts, because the module does not report it by itself; Power On State select shared by both gangs; inching intentionally omitted; firmware/OTA suppressed |
 
 ---
 
@@ -351,6 +352,25 @@ switches alike:
 > Switch Type must stay at Toggle: Momentary flips the relay twice per press and, with the slide
 > switch on 點動, chattered a relay for over a minute. Indicator Mode has nothing to control,
 > because the only LED is the pairing indicator.
+
+---
+
+### WOOW WO_50802_5 2 迴路開關模組 (`_TZE200_fwowfefu`, model `TS0601`)
+
+2-gang wiring module with two wall-switch inputs. Everything goes through `0xEF00`. Momentary
+buttons and rocker switches both work without any setting.
+
+| DP | Type | Entity | Description |
+|----|------|--------|-------------|
+| 1, 2 | bool | Switch 1, Switch 2 | Gang on/off |
+| 14 | enum | Power On State | Off / On / LastState, shared by both gangs. Shows unknown until it is set once |
+| 19 | string | - | Inching (點動), not exposed |
+
+After a power cycle the module does not report whether its gangs are on or off. The quirk asks for
+it, so Home Assistant is correct about 1 second after the module is back on the network.
+
+> When both gangs are commanded at the same moment, one of them can show its old state for about
+> half a second.
 
 ---
 
@@ -1032,6 +1052,7 @@ Woow_ha_zha_quirk_component/
 │           ├── ts0601_light_TZE284_gt5al3bl.py             # Gledopto GL-SPI-206P SPI LED controller
 │           ├── ts0601_presence_TZE204_clrdrnya.py          # WOOW WO_40117 — TS0601 mmWave presence + relay
 │           ├── ts0601_presence_TZE204_dtzziy1e.py          # WOOW WO_40116 — TS0601 mmWave presence (ceiling), clrdrnya sibling
+│           ├── ts0601_switch_TZE200_fwowfefu.py            # WOOW WO_50802_5 — TS0601 2-gang wiring module
 │           ├── ts0601_switch_TZE204_k7v0eqke.py            # 3-gang screen switch
 │           ├── ts0601_switch_TZE204_wwaeqnrf.py            # 4-gang screen switch
 │           ├── ts0726_scene_switch_TZ3002_v0xabl0o.py      # Simon 9-241E8008TY — TS0726 4-gang panel as switches

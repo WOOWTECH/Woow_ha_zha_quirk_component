@@ -123,6 +123,12 @@ stays `True` for two hours after a device stops answering, so read `last_seen`, 
 flag. This produced issue #8 in full.
 _Avoid_: the device is online — say when it last spoke; partial failure
 
+**Silent Boot** (靜默開機):
+A device returning from a power cut in a different state without reporting it, so Home Assistant goes
+on showing the state from before the cut. The device is reachable and its controls work; only the
+displayed state is wrong, until the next change or until somebody asks the device.
+_Avoid_: offline, out of sync, Volatile Setting (that is a setting being lost; here nothing is lost)
+
 **Desired Indicator Mode**:
 The Indicator Mode value the user last successfully wrote, remembered separately from whatever the
 device currently reports. It is the only record of user intent: the device's own value cannot stand in
